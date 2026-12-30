@@ -15,7 +15,7 @@
   #go { font-weight: 600; min-width: 236px; padding: 12px; border: 0; color: var(--back); touch-action: none; user-select: none; background: linear-gradient(90deg, var(--stop) var(--held, 0%), var(--go) 0) } #go.on { background: var(--stop) } #go:disabled { background: var(--line); color: var(--dim); cursor: default }
   dl { display: grid; grid-template-columns: auto 1fr; gap: 1px 16px; margin: 0 } dt { color: var(--dim) } dd { margin: 0; text-align: right } dd, pre, .values { font-family: var(--mono); font-variant-numeric: tabular-nums }
   #fly { flex: 1; display: grid; grid-template: 1fr auto / 220px minmax(0, 1fr) 220px; padding: 24px; gap: 16px }
-  .read { display: flex; flex-direction: column; gap: 14px; margin: 0 } .read div { display: flex; flex-direction: column-reverse } .read dt { font-size: 14px } .read dd { text-align: left; font-size: 34px; line-height: 1.1; white-space: nowrap } #right dd, #right dt { text-align: right } dd.low { color: var(--stop) }
+  .read { display: flex; flex-direction: column; gap: 14px; margin: 0 } .read div { display: flex; flex-direction: column-reverse } .read dt { font-size: 14px } .read dd { text-align: left; font-size: 34px; line-height: 1.1; white-space: nowrap } #right dd, #right dt { text-align: right } dd.low { color: var(--stop) } #right #modes:not([hidden]) { display: flex; flex-direction: row; justify-content: flex-end } #modes button { padding: 5px 10px; font-size: 14px }
   #sky { display: grid; grid-template: 100% / 100%; place-items: center; perspective: 1100px; contain: size; min-height: 340px; overflow: hidden }
   #floor, #drone { width: 340px; height: 340px; grid-area: 1/1; transform-style: preserve-3d }
   #floor { width: 620px; height: 620px; transform: translateY(130px) rotateX(66deg); background: repeating-linear-gradient(#26302a 0 1px, transparent 1px 62px), repeating-linear-gradient(90deg, #26302a 0 1px, transparent 1px 62px); border-radius: 50% }
@@ -46,7 +46,7 @@
     <i class="arm" style="transform:rotate(45deg)"></i><i class="arm" style="transform:rotate(-45deg)"></i>
     <i class="duct" style="left:0;top:0"></i><i class="duct" style="right:0;top:0"></i><i class="duct back" style="left:0;bottom:0"></i><i class="duct back" style="right:0;bottom:0"></i>
     <i class="body"></i><i class="nose"></i></div></div>
-  <dl class="read" id="right"><div><dt id="roll-name">Roll</dt><dd id="roll">–</dd></div><div><dt>Pitch</dt><dd id="pitch">–</dd></div><div><dt>Throttle sent</dt><dd id="throttle">–</dd></div><div><dt>Mode</dt><dd id="mode">–</dd></div></dl>
+  <dl class="read" id="right"><div><dt id="roll-name">Roll</dt><dd id="roll">–</dd></div><div><dt>Pitch</dt><dd id="pitch">–</dd></div><div><dt>Throttle sent</dt><dd id="throttle">–</dd></div><div><dt>Mode</dt><dd id="mode">–</dd></div><div class="switch" id="modes" role="group" aria-label="Flight mode" hidden><button value="angle">Angle</button><button value="horizon">Horizon</button><button value="acro">Acro</button></div></dl>
   <div id="sticks">
     <div class="stick" id="stick-left" role="img" aria-label="Throttle and yaw as sent"><u></u><b></b></div>
     <div id="keys"><kbd data-k="KeyW">W<small>up</small></kbd><kbd data-k="KeyS">S<small>down</small></kbd><kbd data-k="KeyA">A<small>turn</small></kbd><kbd data-k="KeyD">D<small>turn</small></kbd><kbd data-k="Escape">Esc<small>stop</small></kbd><kbd data-k="ArrowUp">↑</kbd><kbd data-k="ArrowDown">↓</kbd><kbd data-k="ArrowLeft">←</kbd><kbd data-k="ArrowRight">→</kbd></div>
@@ -76,6 +76,7 @@
 <script>
 const page = crypto.randomUUID()
 const $ = id => document.getElementById(id), held = new Set(), deg = 180 / Math.PI
+let flight = 'angle', bySwitch = false // Angle, Horizon or Acro, when config.toml has them, and whether the joystick has a switch for it
 let motors = false, holding = null, throttle = 0, want = null, shown = [0, 0, 0], heading = null, busy = false, armed = false, radioWas = null, switchWas = true, rolledAt = -Infinity, askedAt = 0, last = performance.now(), state = null, wantsAnswers = false
 const SOURCES = ['keyboard', 'radio', 'program']
 let source = SOURCES.includes(localStorage.getItem('source')) ? localStorage.getItem('source') : 'keyboard'
@@ -83,7 +84,7 @@ const put = (id, text) => { if ($(id).textContent !== text) $(id).textContent = 
 
 // ---- What the pilot does ----
 // After this the radio's switch counts as up, so it has to be seen down before it can start anything.
-const release = () => { held.clear(); throttle = 0; motors = false; holding = null; switchWas = true }
+const release = () => { held.clear(); throttle = 0; motors = false; holding = null; switchWas = true; flight = 'angle' }
 // e.code, so that the keys work in any keyboard layout
 addEventListener('keydown', e => {
   if (!document.querySelector(`[data-k="${e.code}"]`) || e.ctrlKey || e.metaKey || (e.code !== 'Escape' && (source !== 'keyboard' || e.target.matches?.('select')))) return
@@ -97,6 +98,7 @@ addEventListener('keyup', e => held.delete(e.code))
 addEventListener('blur', release)
 document.addEventListener('visibilitychange', () => document.hidden && release())
 const hold = () => { if (motors) release(); else if (source !== 'radio') holding = performance.now() }
+for (const b of $('modes').children) b.onclick = () => flight = b.value
 $('go').onpointerdown = e => { if (e.button === 0 || motors) hold() }
 $('go').onpointerup = $('go').onpointerleave = $('go').onpointercancel = () => holding = null
 $('go').onkeydown = e => { if (['Enter', 'Space'].includes(e.code) && !e.repeat) { e.preventDefault(); hold() } }
@@ -114,7 +116,7 @@ for (const n of SOURCES) $(`use-${n}`).onclick = () => choose(n)
 choose(source)
 
 // ---- Joystick: a radio in USB joystick mode, a gamepad, anything the browser knows ----
-const DOES = { throttle: 'Throttle', yaw: 'Yaw', pitch: 'Pitch', roll: 'Roll', arm: 'Start and stop' }
+const DOES = { throttle: 'Throttle', yaw: 'Yaw', pitch: 'Pitch', roll: 'Roll', arm: 'Start and stop', mode: 'Flight mode' }
 let maps = {} // for each device by its name: what does what, as 'a3' for an axis or 'b0' for a button, from 0
 try { maps = JSON.parse(localStorage.getItem('joysticks')) ?? {} } catch { /* damaged: start with the defaults */ }
 let device = localStorage.getItem('joystick') ?? '', finding = null
@@ -123,21 +125,26 @@ const pads = () => document.hasFocus() ? [...navigator.getGamepads()].filter(p =
 const findRadio = () => device ? pads().find(p => p.id === device) : pads().find(p => p.mapping !== 'standard' && p.axes.length >= 5) ?? pads()[0]
 function defaults(pad) {
   // A gamepad: left stick throttle and yaw, right stick pitch and roll, and the motors run while the right shoulder button is held.
-  if (pad.mapping === 'standard') return { throttle: ['a1', true], yaw: ['a0', false], pitch: ['a3', true], roll: ['a2', false], arm: ['b5', false], centred: true }
+  if (pad.mapping === 'standard') return { throttle: ['a1', true], yaw: ['a0', false], pitch: ['a3', true], roll: ['a2', false], arm: ['b5', false], mode: ['', false], centred: true }
   // A radio: its axes are its channels, and those are in the drone's order.
-  return { ...Object.fromEntries(Object.keys(DOES).map(name => [name, [`a${state?.setup.places[name]}`, false]])), centred: false }
+  const { places } = state?.setup ?? { places: {} }
+  return { ...Object.fromEntries(Object.keys(DOES).map(name => [name, [`a${places[name === 'mode' ? 'angle' : name]}`, false]])), centred: false }
 }
-const mapOf = pad => maps[pad.id] ?? defaults(pad)
+const mapOf = pad => ({ ...defaults(pad), ...maps[pad.id] })
+// The switch does what it does when flying by radio: its place on the channel says which mode.
+const modeAt = us => Object.entries(state.setup.modes).sort((a, b) => Math.abs(a[1] - us) - Math.abs(b[1] - us))[0][0]
 const raw = (pad, from) => from[0] === 'a' ? pad.axes[from.slice(1)] : pad.buttons[from.slice(1)] && pad.buttons[from.slice(1)].value * 2 - 1
 const read = (pad, [from, turned]) => { const v = raw(pad, from); return Number.isFinite(v) ? (turned ? -v : v) : null }
 function readRadio() {
   const radio = source === 'radio' && state && !finding ? findRadio() : undefined
   if ((radio?.id ?? null) !== radioWas) { release(); radioWas = radio?.id ?? null }
-  if (!radio) { throttle = 0; return { roll: 0, pitch: 0, yaw: 0 } }
+  if (!radio) { throttle = 0; bySwitch = false; return { roll: 0, pitch: 0, yaw: 0 } }
   const map = mapOf(radio), on = read(radio, map.arm) > .5, up = read(radio, map.throttle) ?? 1 // without a throttle it can't start
   if (on && !switchWas) { motors = true; askedAt = performance.now() }
   if (!on && switchWas && motors) release()
   switchWas = on
+  const at = read(radio, map.mode)
+  bySwitch = at !== null; if (bySwitch) flight = modeAt(1500 + 500 * at)
   // The stick may not reach the very bottom, or not rest in the very middle.
   throttle = Math.max(0, (map.centred ? up : (up + 1) / 2) - .05) / .95
   return { roll: read(radio, map.roll) ?? 0, pitch: read(radio, map.pitch) ?? 0, yaw: read(radio, map.yaw) ?? 0 }
@@ -178,7 +185,7 @@ function showJoystick() {
   if (!pad) return
   const map = mapOf(pad), wanted = [...pad.axes.map((_, i) => [`a${i}`, `Axis ${i + 1}`]), ...pad.buttons.map((_, i) => [`b${i}`, `Button ${i + 1}`])]
   for (const name in DOES) {
-    options(froms[name], wanted, map[name][0]); turns[name].checked = map[name][1]; nows[name].value = read(pad, map[name]) ?? -1
+    options(froms[name], name === 'mode' ? [['', 'Buttons on the page'], ...wanted] : wanted, map[name][0]); turns[name].checked = map[name][1]; nows[name].value = read(pad, map[name]) ?? -1
     finds[name].textContent = finding?.name === name ? 'Cancel' : 'Find'
   }
   $('centred').checked = map.centred
@@ -198,10 +205,11 @@ async function tell() {
     throttle = Math.max(0, Math.min(1, throttle + axis('KeyW', 'KeyS') * dt * .6))
     sticks = { roll: axis('ArrowRight', 'ArrowLeft'), pitch: axis('ArrowUp', 'ArrowDown'), yaw: axis('KeyD', 'KeyA') }
   }
+  if (source !== 'radio') { flight = 'angle'; bySwitch = false }
   const asked = motors, question = wantsAnswers
   wantsAnswers = false
   try {
-    const r = await fetch('/sticks', { method: 'POST', headers: { 'X-Drone-Page': '1' }, body: JSON.stringify({ ...sticks, throttle, motors, page, source, question, advanced: !$('advanced').hidden }), signal: AbortSignal.timeout(1000) })
+    const r = await fetch('/sticks', { method: 'POST', headers: { 'X-Drone-Page': '1' }, body: JSON.stringify({ ...sticks, throttle, motors, page, source, question, mode: flight, advanced: !$('advanced').hidden }), signal: AbortSignal.timeout(1000) })
     if (!r.ok) throw Error()
     state = await r.json()
     remember(performance.now() - now)
@@ -236,6 +244,8 @@ function show(s) {
   put('roll', attitude ? `${Math.round(attitude[1] * deg)}°` : '–'); put('pitch', attitude ? `${Math.round(attitude[0] * deg)}°` : '–')
   put('roll-name', attitude && Math.abs(attitude[1]) > 2.6 ? 'Roll. G’day, Australia' : 'Roll')
   put('mode', mode?.name ?? '–')
+  const modes = Object.keys(s?.setup.modes ?? {}); $('modes').hidden = modes.length < 2
+  for (const b of $('modes').children) { b.hidden = !modes.includes(b.value); b.disabled = source !== 'radio' || bySwitch || !motors; b.setAttribute('aria-pressed', b.value === flight) }
   if (!s) return put('throttle', '–')
   const { places, limits } = s.setup, us = n => s.channels[places[n]]
   put('throttle', `${Math.round((us('throttle') - 1000) / 10)} %`)
@@ -311,7 +321,7 @@ function showAdvanced(s, { link, attitude, battery, mode }) {
     ['Quality down *', link?.down_quality, ' %'], ['Signal down', link?.down_dbm, ' dBm'], ['SNR down', link?.down_snr, ' dB'], ['Power', link?.power_mw, ' mW'], ['Packet rate', link?.rate], ['Heard', age('link'), ' s ago']])
   list('d-drone', [['Battery', battery?.volts.toFixed(1), ' V'], ['Current', battery?.amps.toFixed(1), ' A'], ['Used', battery?.mah, ' mAh'], ['Left', battery?.percent, ' %'], ['Heard', age('battery'), ' s ago'], ['Roll', angle(1), '°'], ['Pitch', angle(0), '°'], ['Yaw', angle(2), '°'], ['Heard', age('attitude'), ' s ago'],
     ['Mode', mode?.name], ['Heard', age('mode'), ' s ago']])
-  list('d-motors', [['Drone says', mode && (mode.armed ? 'on' : mode.refuses ? 'off, refuses' : 'off, ready')], ['Page asks', m && (m.asked ? 'on' : 'off')], ['Sticks from', s && (s.flies === 'program' ? s.programs.map(p => p.name).join(', ') || 'no program' : source)], ['Time left', m?.left, ' s'], ['Last stop', m?.why || null]])
+  list('d-motors', [['Drone says', mode && (mode.armed ? 'on' : mode.refuses ? 'off, refuses' : 'off, ready')], ['Page asks', m && (m.asked ? 'on' : 'off')], ['Sticks from', s && (s.flies === 'program' ? s.programs.map(p => p.name).join(', ') || 'no program' : source)], ['Mode asked', m?.mode], ['Time left', m?.left, ' s'], ['Last stop', m?.why || null]])
   const v = k => s?.[k]?.value, st = v('status'), q = s?.questions
   list('d-asked', [['Firmware', v('variant') && `${v('variant')} ${v('version') ?? ''}`], ['Craft name', v('craft')], ['Refuses because', st && (st.refuses.join(', ') || 'nothing')], ['PID, rate profile', st && `${st.pid_profile}, ${st.rate_profile}`], ['Load', st?.load_percent, ' %'], ['Loop', st?.loop_us, ' µs'], ['CPU', st?.celsius, ' °C'], ['I2C errors', st?.i2c_errors], ['Sensors, bits', st?.sensors.toString(2)], ['Modes, bits', st?.modes.toString(2)], ['Needs a reboot', st?.reboot_needed === undefined ? null : st.reboot_needed ? 'yes' : 'no'], ['Heard', age('status'), ' s ago']])
   $('ask').disabled = !mode || motors || armed || !!q?.open

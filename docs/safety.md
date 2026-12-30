@@ -13,6 +13,8 @@ Tests are in `test_bridge.py`.
 | Good link, to start and to go on | at least 70 %, heard in the last second | `test_motors_start_only_when_all_is_well`, `test_motors_stop_and_stay_off…` |
 | Fresh angles and flight mode, to start and to go on | heard in the last second | the same two |
 | Angle mode, to start and to go on | failsafe counts as not Angle | the same two |
+| Horizon and Acro only if `config.toml` has them, only from a joystick, only while the motors run | everything else is Angle | `test_motors_start_only_in_angle`, `test_anything_else_stays_in_angle`, `test_a_mode_that_is_not_in_the_setup…`, `test_flight_modes_have_to_be_apart…` |
+| The drone has to follow a change of flight mode | within 1.5 s, and be in no third one meanwhile | `test_the_drone_has_to_follow_the_flight_mode` |
 | To start: drone flat, throttle at zero, motors off, drone not refusing | 0.45 rad, about 26° | `test_motors_start_only_when_all_is_well` |
 | The drone has to confirm that it armed | within 2 s, and all the time after | `test_motors_stop_and_stay_off…` |
 | Time | 15 s | `test_motors_stop_and_stay_off…` |
@@ -38,6 +40,7 @@ loses focus, the tab is hidden or the joystick is unplugged or set up anew. Thes
   Then Betaflight's own failsafe has to do it. On the Air65 that took 1.5 seconds.
 - Any program on the same computer can pretend to be the page, and so start the motors. The limits still hold.
 - Once the motors run, tilting the drone doesn't stop them.
+- In Acro nothing levels the drone, and in Horizon a full stick flips it. The limits on the sticks are the same in every mode.
 
 ## Before the battery goes in
 

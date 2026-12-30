@@ -11,6 +11,12 @@ channels = "AETR"
 arm = 1
 angle = 2
 
+# Other flight modes on the same channel as angle, if you want to change them with a joystick while the motors
+# run: where that channel has to be, in µs. Acro is where neither Angle nor Horizon is on. They have to be in the
+# middle of their range in the Modes tab, at least 200 apart, and angle stays at 2000.
+# horizon = 1500
+# acro = 1000
+
 # The module. Without a port the program looks for a CP2102 by itself.
 # port = "/dev/ttyUSB0"
 baud = 115200

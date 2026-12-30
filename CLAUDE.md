@@ -19,7 +19,7 @@ It is for specialists with different drones and needs. Nothing about one drone g
 
 ## Safety
 - Propellers off and battery out unless the person at the drone has just said otherwise. Never send a motor start to a powered drone from a script: a person presses the button. Scripts first check that the voltage is under 2 V.
-- The program on the module's computer decides, never the page: link at least 70 %, fresh telemetry, Angle mode, throttle at zero, drone lying flat, one page only. Any doubt stops the motors, and the button has to be let go before a new start.
+- The program on the module's computer decides, never the page: link at least 70 %, fresh telemetry, Angle mode, throttle at zero, drone lying flat, one page only. Horizon and Acro only from a joystick, after a start in Angle. Any doubt stops the motors, and the button has to be let go before a new start.
 - Programs can steer and stop, never start the motors.
 - Bench limits: 20 % throttle, 15 s. They are in the code on purpose, not in `config.toml`.
 - Betaflight is only read (`crsf.QUESTIONS`), and never while the motors run: asking stretched the longest telemetry gap from 0.48 to 0.83 s, and at 1 s the rules stop the motors.

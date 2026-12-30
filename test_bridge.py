@@ -658,3 +658,82 @@ def test_a_module_that_comes_back_is_found_and_does_not_start_the_motors(monkeyp
         bridge.keep_talking(drone)
     assert tries == ["looking for the module", "write failed", "Found 0"] and closed == ports
     assert not any(armed[1][:100]) and any(armed[1][105:])
+
+
+THREE = bridge.Setup("TREA", arm=1, angle=2, horizon=1500, acro=1000)
+
+
+@pytest.mark.parametrize("wrong", [
+    {"acro": 1900}, {"horizon": 1500, "acro": 1400}, {"acro": 900}, {"acro": 2100}, {"horizon": "1500"},
+    {"horizon": True}, {"horizon": 1500.0}])
+def test_flight_modes_have_to_be_apart_and_on_the_channel(wrong):
+    with pytest.raises(ValueError):
+        bridge.Setup("TREA", arm=1, angle=2, **wrong)
+
+
+def flown(mode, was="ANGL", setup=THREE):
+    """A drone whose motors run, in Angle until now, and what it is asked for next."""
+    drone, now = bridge.Drone(setup), bridge.time.monotonic()
+    drone.heard = heard(now)
+    drone.ask({"page": "a", "source": "radio"})
+    drone.wanted()
+    drone.ask({"page": "a", "source": "radio", "motors": True})
+    assert drone.wanted()[1]
+    drone.heard = heard(now, armed=True, name=was)
+    drone.ask({"page": "a", "motors": True, "source": "radio"} | mode)
+    drone.frame()
+    return drone, round(crsf.microseconds(drone.sent[ANGLE]))
+
+
+def test_a_joystick_changes_the_flight_mode_of_running_motors():
+    assert flown({"mode": "horizon"})[1] == 1500
+    drone, us = flown({"mode": "acro"})
+    assert us == 1000 and drone.motors.until and drone.state()["motors"]["mode"] == "acro"
+    drone.asked_at -= 1  # the page is gone: stopped, and back in Angle
+    drone.frame()
+    assert not drone.motors.until and round(crsf.microseconds(drone.sent[ANGLE])) == 2000
+
+
+@pytest.mark.parametrize("said", [
+    {"mode": "acro", "source": "keyboard"}, {"mode": "acro", "source": None}, {"mode": "turtle"}, {"mode": ["acro"]},
+    {"mode": 1000}, {}])
+def test_anything_else_stays_in_angle(said):
+    assert flown(said)[1] == 2000
+
+
+def test_a_mode_that_is_not_in_the_setup_stays_angle():
+    assert flown({"mode": "acro"}, setup=AIR65)[1] == 2000
+
+
+@pytest.mark.parametrize("mode, name", [("horizon", "HOR"), ("acro", "ACRO"), ("acro", "AIR")])
+def test_the_drone_has_to_follow_the_flight_mode(mode, name):
+    def fly(now, wanted, says):
+        return motors.step(now, True, 0.1, heard(now, armed=True, name=says), wanted)
+
+    motors = started()
+    assert fly(5, "angle", "ANGL") and fly(5.1, mode, "ANGL")  # telemetry is a little behind
+    assert fly(6, mode, name) and fly(9, mode, name)
+    assert fly(9.1, "angle", name) and fly(10, "angle", "ANGL")
+    assert not fly(12, "angle", name) and "Angle" in motors.why  # it fell back by itself
+
+    motors = started()
+    assert fly(5, "angle", "ANGL") and fly(5.1, mode, "ANGL") and fly(6.4, mode, "ANGL")
+    assert not fly(6.6, mode, "ANGL") and mode.capitalize() in motors.why  # it didn't follow
+
+    for says in ("!FS!", "RTH", "HOR" if mode == "acro" else "ACRO"):  # and no other one, at no time
+        motors = started()
+        assert fly(5, "angle", "ANGL") and not fly(5.1, mode, says)
+
+
+@pytest.mark.parametrize("name", ["ANGL", "ACRO"])
+def test_motors_start_only_in_angle(name):
+    motors = bridge.Motors()
+    motors.step(1, False, 0, heard(1, name=name), "acro")
+    assert not motors.step(1.1, True, 0, heard(1.1, name=name), "acro")
+    assert "Angle" in motors.why
+
+
+def test_a_drone_that_does_not_follow_the_joystick_is_stopped():
+    drone, _ = flown({"mode": "acro"})
+    drone.motors.wished["angle"] -= 2  # it had its time, and still says Angle
+    assert not drone.wanted()[1] and "Acro" in drone.motors.why

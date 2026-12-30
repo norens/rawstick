@@ -39,7 +39,7 @@ shows you what the drone and the module really say.
 
 <img src="docs/assets/stops.png" width="880" alt="How long until the drone itself said its motors had stopped. Tab closed: 0.22 s after the stop was sent. Radio unplugged: 0.17 s after half a second of silence from the page. The 15 s limit: 0.34 s, cut at 15.000 s. Module unplugged: stopped by the drone's own failsafe, seen but not timed. Real BetaFPV Air65, one try each.">
 
-The page only asks. The program next to the module decides: link at least 70 %, fresh telemetry, Angle mode, throttle
+The page only asks. The program next to the module decides: link at least 70 %, fresh telemetry, a start in Angle mode, throttle
 at zero, the drone lying flat. Any doubt stops the motors, and you have to let go of the button before the next start.
 [Every rule and its test](docs/safety.md).
 

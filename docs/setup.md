@@ -28,6 +28,7 @@ Every drone has its channels in its own order, so Rawstick doesn't start until y
 | `channels = "AETR"` | Receiver tab, Channel Map: its first four letters |
 | `arm = 1` | Modes tab: the AUX channel of ARM. It has to be on at 2000 and off at 1000 |
 | `angle = 2` | Modes tab: the AUX channel of ANGLE. It has to be on at 2000 |
+| `horizon = 1500`, `acro = 1000` | optional. Modes tab: where the channel of ANGLE has to be for the other flight modes, in µs. Acro is where neither ANGLE nor HORIZON is on |
 | `port`, `baud` | your module; see the comments in the file |
 
 **Several drones?** Give each its own part with a name in `config.toml`, as at the end of the example, and start

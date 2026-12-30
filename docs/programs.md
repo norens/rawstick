@@ -47,6 +47,7 @@ To start, the throttle has to be 0.
 - `motors.left` is how many seconds they may still run, or `null` when they are off. `against` is every reason
   why they can't start now, `why` is why they stopped last,
   or why they didn't start, as long as that is still so.
+- `motors.mode` is the flight mode asked for, always `angle` when a program flies.
 - `flies` is `program` or `page`: whether your sticks are used.
 - `channels` is what is sent to the drone, in µs.
 

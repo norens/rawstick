@@ -43,6 +43,8 @@ TWICE = "this page is open twice, close the other one"
 START_S = 2.0  # by then telemetry has to say that the motors run
 LEAST_LINK = 70  # percent
 NO_BATTERY_V = 2.0  # less than any battery: the drone runs on USB
+MODE_S = 1.5  # how long the drone has to say that it changed its flight mode
+MODES = {"angle": {"ANGL"}, "horizon": {"HOR"}, "acro": {"ACRO", "AIR"}}  # Betaflight's names in telemetry
 LEVEL_RAD = 0.45  # it starts only when it lies about flat
 
 
@@ -56,6 +58,8 @@ class Setup:
     port: str = ""
     baud: int = 115200
     name: str = ""
+    horizon: int | None = None  # µs on the channel of angle, which itself is at 2000
+    acro: int | None = None
 
     def __post_init__(self):
         if type(self.channels) is not str or sorted(self.channels) != list("AERT"):
@@ -64,10 +68,20 @@ class Setup:
             raise ValueError("arm and angle must be AUX numbers from 1 to 12")
         if self.arm == self.angle:
             raise ValueError("arm and angle can't be the same AUX channel")
+        us = list(self.modes().values())
+        if any(type(v) is not int or not LOW <= v <= HIGH for v in us):
+            raise ValueError("horizon and acro must be whole numbers from 1000 to 2000, in µs")
+        if any(abs(a - b) < 200 for i, a in enumerate(us) for b in us[:i]):
+            raise ValueError("angle (2000), horizon and acro must be at least 200 µs apart")
         if type(self.port) is not str or type(self.baud) is not int or self.baud <= 0:
             raise ValueError("port must be text and baud a number")
         if type(self.name) is not str:
             raise ValueError("name must be text")
+
+    def modes(self):
+        """The flight modes this drone has, and where each is on the channel of angle, in µs."""
+        said = {"angle": int(HIGH), "horizon": self.horizon, "acro": self.acro}
+        return {mode: us for mode, us in said.items() if us is not None}
 
     def places(self):
         """What is on which channel, counted from 0."""
@@ -122,6 +136,7 @@ class Motors:
         self.until = None  # when they stop by themselves
         self.let_go = False
         self.why = ""
+        self.wished = {"angle": -math.inf}  # flight mode: when it was last asked for
         self.refused = False  # why they didn't start, rather than why they stopped
 
     def stop(self, why):
@@ -134,12 +149,13 @@ class Motors:
         if why != self.why:  # else it is what stopped them just now
             self.why, self.refused = why, True
 
-    def step(self, now, asked, throttle, heard):
+    def step(self, now, asked, throttle, heard, mode="angle"):
         """`asked` is None when the page has gone quiet, which doesn't count as letting go.
         `heard` is what telemetry said, as what: (when, value)."""
         if asked is None:
             self.stop("the page went quiet")
             return False
+        self.wished = (self.wished if self.until is not None else {}) | {mode: now}
         if not asked:
             self.until, self.let_go = None, True
             if self.refused and self.why not in self.against(now, throttle, heard):
@@ -171,8 +187,13 @@ class Motors:
             why.append("the link is weak or gone")
         if mode is None or attitude is None:
             why.append("the drone's telemetry stopped")
-        if mode and mode["name"] != "ANGL":
-            why.append("the drone isn't in Angle mode")
+        # While they run the mode may change, and telemetry says so a little later.
+        wished = max(self.wished, key=self.wished.get)
+        allowed = [m for m, at in self.wished.items() if m == wished or running and now - at < MODE_S]
+        if not running and wished != "angle":
+            why.append("choose Angle mode to start")
+        elif mode and not any(mode["name"] in MODES[m] for m in allowed):
+            why.append(f"the drone isn't in {wished.capitalize()} mode")
         if running:
             if mode and not mode["armed"] and now > self.until - RUN_S + START_S:
                 why.append("the drone itself didn't start the motors, or stopped them")
@@ -192,12 +213,12 @@ class Motors:
         return why
 
 
-def channels(setup, sticks, armed=False):
+def channels(setup, sticks, armed=False, mode="angle"):
     us, place = [LOW] * crsf.CHANNEL_COUNT, setup.places()
     for stick in ("roll", "pitch", "yaw"):
         us[place[stick]] = MIDDLE + 500 * sticks[stick]
     us[place["throttle"]] = LOW + 1000 * sticks["throttle"]
-    us[place["angle"]] = HIGH
+    us[place["angle"]] = setup.modes()[mode] if armed else HIGH  # at rest always Angle
     us[place["arm"]] = HIGH if armed else LOW
     return [crsf.channel(v) for v in us]
 
@@ -205,13 +226,15 @@ def channels(setup, sticks, armed=False):
 class Drone:
     def __init__(self, setup, note=lambda what, value: None):
         self.setup = setup
-        self.about = {"version": VERSION, "drone": setup.name, "places": setup.places(), "limits": MOST}
+        self.about = {"version": VERSION, "drone": setup.name, "places": setup.places(), "limits": MOST,
+                      "modes": setup.modes()}
         note("setup", self.about)
         self.note, self.noted = note, {}  # note() writes to the log; what it was told last
         self.lock = threading.Lock()
         self.sticks, self.asked_at = clean({}), -math.inf
         self.start, self.motors = False, Motors()
         self.page, self.pages = None, {}  # who has the sticks, and when each page last asked
+        self.mode = "angle"  # the flight mode the page wants
         self.by_program = False  # the page lets a program move the sticks
         self.programs = {}  # name: (when it last spoke, its sticks, whether it wants a stop)
         self.heard = {}  # what: (when, value)
@@ -238,6 +261,9 @@ class Drone:
                 self.motors.stop("somebody else got the sticks")
             self.by_program = by_program
             self.page, self.sticks, self.asked_at = page, clean(said), now
+            # Only with a stick that stays where it is put: a key is all or nothing, too much for Acro.
+            mode = said.get("mode") if isinstance(said, dict) and said.get("source") == "radio" else None
+            self.mode = mode if type(mode) is str and mode in self.setup.modes() else "angle"
             self.start = isinstance(said, dict) and said.get("motors") is True
             if isinstance(said, dict) and said.get("question") is True and not self.asks:
                 self.asks.extend(crsf.QUESTIONS)
@@ -274,7 +300,8 @@ class Drone:
                 if self.start:
                     self.motors.refuse(why)
                 return sticks, False
-            on = self.motors.step(now, self.start if fresh else None, sticks["throttle"], self.heard)
+            on = self.motors.step(now, self.start if fresh else None, sticks["throttle"], self.heard,
+                                  self.mode)
             return sticks, on
 
     def frame(self):
@@ -282,12 +309,12 @@ class Drone:
         sticks, on = self.wanted()
         now = time.monotonic()
         with self.lock:
-            self.sent = channels(self.setup, sticks, on)
+            self.sent = channels(self.setup, sticks, on, self.mode)
             self.written += 1
             if self.sent_at is not None:
                 self.gaps.append(now - self.sent_at)
             self.sent_at = now
-        told = {"asked": self.start, "on": on, "why": self.motors.why}
+        told = {"asked": self.start, "on": on, "why": self.motors.why, "mode": self.mode}
         if self.by_program:
             told["programs"] = list(self.programs)
         for what, value in (("motors", told),
@@ -365,7 +392,7 @@ class Drone:
             if left is None and len(self.pages) > 1:
                 against.insert(0, TWICE)
             told["motors"] = {"asked": self.start, "left": left, "why": self.motors.why,
-                              "against": against}
+                              "against": against, "mode": self.mode}
             told["programs"] = [{"name": n, "age": round(now - t, 2), "sticks": s, "stop": stop}
                                 for n, (t, s, stop) in self.programs.items()
                                 if now - t < PROGRAM_GONE_S]
