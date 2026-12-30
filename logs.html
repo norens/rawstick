@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Rawstick logs</title><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23101311'/%3E%3Cpath d='M12 26l3-11' stroke='%23eef2ec' stroke-width='5' stroke-linecap='round'/%3E%3Ccircle cx='18' cy='8' r='5' fill='%23c8f04a'/%3E%3C/svg%3E">
+<style>
+  * { box-sizing: border-box } [hidden] { display: none !important }
+  :root { color-scheme: dark; --ink: #eef2ec; --dim: #a5afa3; --line: #26302a; --go: #c8f04a; --stop: #ff6b3d; --back: #101311; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace }
+  body { margin: 0; background: var(--back); color: var(--ink); font: 13px/1.45 system-ui } body.over { outline: 3px dashed var(--go); outline-offset: -8px; min-height: 100vh }
+  button, select, .file { font: inherit; color: inherit; background: var(--back); border: 1px solid #3a463e; border-radius: 6px; padding: 6px 12px; cursor: pointer; max-width: 100% } button:disabled { color: var(--dim); cursor: default } :focus-visible, .file:focus-within { outline: 3px solid var(--ink); outline-offset: 2px }
+  .file input { position: absolute; opacity: 0; width: 1px; height: 1px }
+  header { position: sticky; top: 0; z-index: 1; background: var(--back); border-bottom: 1px solid var(--line); padding: 10px 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px } h1 { font-size: 18px; margin: 0 }
+  main { padding: 16px 24px 32px; display: grid; gap: 20px } section { min-width: 0 } h2 { font-size: 13px; margin: 0 0 6px; padding-bottom: 4px; border-bottom: 1px solid var(--line) } p { margin: 0; color: var(--dim) }
+  .scroll { overflow: auto; max-height: 22em } table { border-collapse: collapse; font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap } th { position: sticky; top: 0; background: var(--back); color: var(--dim); font: 13px system-ui; text-align: left } th, td { padding: 3px 18px 3px 0 } td button { padding: 1px 8px } .ran { color: var(--stop) }
+  #charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr)); gap: 12px 28px } figure { margin: 0 } figcaption { display: flex; justify-content: space-between; color: var(--dim) } figcaption span { color: var(--ink); font-family: var(--mono) } canvas { width: 100%; height: 84px; display: block; cursor: crosshair; touch-action: pan-y }
+  pre { margin: 0; overflow: auto; max-height: 24em; font: 12px/1.5 var(--mono) }
+</style>
+<header>
+  <h1>Rawstick logs</h1>
+  <select id="logs" aria-label="Log" hidden></select>
+  <label class="file">Open a file<input type="file" id="file" accept=".jsonl"></label>
+  <button id="whole" disabled>Whole log</button><button id="csv" disabled>Save what is shown as CSV</button>
+  <span id="about" role="status">Choose a log, or drop a .jsonl file here.</span>
+</header>
+<main hidden>
+  <section><h2>Starts and refusals</h2><div class="scroll" tabindex="0"><table><thead><tr><th>At, s</th><th>Ran, s</th><th>Why it stopped or didn't start</th><th>Drone confirmed the stop after, s</th><th>Most throttle, %</th><th>Least link, %</th><th>Least battery, V</th><th></th></tr></thead><tbody id="runs"></tbody></table></div></section>
+  <section><h2 id="range"></h2><p>Drag across a chart to look closer. Orange: the program ran the motors.</p><div id="charts"></div></section>
+  <section><h2>Lines of the log, from the start of what is shown</h2><pre id="lines" tabindex="0"></pre></section>
+</main>
+<script>
+const $ = id => document.getElementById(id), deg = 180 / Math.PI, GAP_S = 1 // telemetry older than this leaves a hole
+let log = null, from = 0, until = 1, pointed = null, dragged = null, charts = [], asked = 0
+
+// ---- Reading ----
+function parse(text, name) {
+  const lines = []
+  let bad = 0
+  for (const raw of text.split('\n')) {
+    if (!raw.trim()) continue
+    let line = null
+    try { line = JSON.parse(raw) } catch { /* cut off when the program was killed */ }
+    if (line && Number.isFinite(line.t)) lines.push(line); else bad++
+  }
+  if (!lines.some(l => l.channels || l.motors || l.link)) throw Error('This is not a Rawstick log.')
+  const setup = lines.find(l => l.setup)?.setup, end = lines.at(-1).t, runs = []
+  let was = false // whether the motors were asked for in the line before
+  for (const { t, motors: m } of lines.filter(l => l.motors)) {
+    const run = runs.at(-1)
+    if (run?.on && !m.on) Object.assign(run, { on: false, end: t, why: m.why || 'let go' })
+    else if (m.on && !run?.on) runs.push({ start: t, end, on: true, why: 'the log ends here' })
+    else if (m.asked && !was && !m.on) runs.push({ start: t, end: t, ran: false, why: m.why })
+    was = m.asked
+  }
+  const throttle = setup?.places?.throttle
+  for (const run of runs) {
+    if (run.ran === false) continue
+    const during = lines.filter(l => l.t >= run.start && l.t <= run.end), least = list => list.length ? Math.min(...list) : null
+    // The sticks that were already there when it started count too.
+    const sent = [lines.findLast(l => l.channels && l.t <= run.start), ...during.filter(l => l.channels)].filter(Boolean)
+    if (throttle !== undefined && sent.length) run.throttle = (Math.max(...sent.map(l => l.channels[throttle])) - 1000) / 10
+    run.lq = least(during.filter(l => l.link).map(l => l.link.up_quality)); run.volts = least(during.filter(l => l.battery).map(l => l.battery.volts))
+    // Only until the next start: a later "off" belongs to that one.
+    const next = runs.find(r => r.ran !== false && r.start > run.start)?.start ?? Infinity
+    const off = run.on ? null : lines.find(l => l.mode && l.t >= run.end && l.t < next && !l.mode.armed)
+    if (off) run.confirmed = off.t - run.end
+  }
+  return { name, lines, bad, setup, end, runs }
+}
+
+// ---- Charts ----
+// name, unit, digits, the least range it shows, its value in a line, whether it stays until the next line
+const KINDS = [
+  ['Link quality up', '%', 0, 0, 100, l => l.link?.up_quality], ['Signal at the drone, antenna 1', 'dBm', 0, -100, -40, l => l.link?.up_dbm[0]], ['Signal at the drone, antenna 2', 'dBm', 0, -100, -40, l => l.link?.up_dbm[1]], ['SNR up', 'dB', 0, 0, 14, l => l.link?.up_snr],
+  ['Quality down', '%', 0, 0, 100, l => l.link?.down_quality], ['Signal at the module', 'dBm', 0, -100, -40, l => l.link?.down_dbm], ['SNR down', 'dB', 0, 0, 14, l => l.link?.down_snr], ['Power', 'mW', 0, 0, 25, l => l.link?.power_mw],
+  ['Battery', 'V', 1, 3.2, 4.3, l => l.battery?.volts], ['Current', 'A', 1, 0, 2, l => l.battery?.amps], ['Used', 'mAh', 0, 0, 20, l => l.battery?.mah],
+  ['Roll', '°', 1, -20, 20, l => l.attitude && l.attitude[1] * deg], ['Pitch', '°', 1, -20, 20, l => l.attitude && l.attitude[0] * deg], ['Yaw', '°', 1, -20, 20, l => l.attitude && l.attitude[2] * deg],
+  ['Drone says the motors run', '', 0, 0, 1, l => l.mode && +l.mode.armed]]
+function build() {
+  const names = Object.fromEntries(Object.entries(log.setup?.places ?? {}).map(([name, i]) => [i, name]))
+  const sent = Array.from({ length: 16 }, (_, i) => [`Channel ${i + 1}${names[i] ? `, ${names[i]}` : ''}, sent`, 'µs', 0, 1000, 2000, l => l.channels?.[i], true])
+  charts = [...sent, ...KINDS].map(([name, unit, digits, low, high, get, stays]) => ({ name, unit, digits, low, high, stays, points: log.lines.map(l => [l.t, get(l)]).filter(p => Number.isFinite(p[1])) }))
+    .filter(c => c.points.length && (!c.stays || c.points.some(p => p[1] !== c.points[0][1]))) // a channel that never moves says nothing
+  $('charts').replaceChildren(...charts.map(chart => {
+    const figure = document.createElement('figure'), caption = document.createElement('figcaption')
+    chart.canvas = document.createElement('canvas'); chart.value = document.createElement('span')
+    caption.append(chart.name, chart.value); figure.append(caption, chart.canvas)
+    chart.canvas.setAttribute('role', 'img'); chart.canvas.setAttribute('aria-label', chart.name)
+    const at = e => from + Math.min(1, Math.max(0, e.offsetX / chart.canvas.clientWidth)) * (until - from)
+    chart.canvas.onpointerdown = e => { if (e.button === 0) { chart.canvas.setPointerCapture(e.pointerId); dragged = at(e) } }
+    chart.canvas.onpointermove = e => { pointed = at(e); draw() }
+    chart.canvas.onpointerup = e => { const a = dragged, b = at(e); dragged = null; if (a !== null && Math.abs(b - a) > (until - from) / 100) look(Math.min(a, b), Math.max(a, b)); else draw() }
+    chart.canvas.onpointerleave = chart.canvas.onpointercancel = () => { pointed = dragged = null; draw() }
+    return figure
+  }))
+}
+const after = (points, t) => { let a = 0, b = points.length; while (a < b) { const m = (a + b) >> 1; if (points[m][0] <= t) a = m + 1; else b = m } return a } // the first one later than t
+function draw() {
+  for (const { canvas, value, unit, digits, low, high, stays, points } of charts) {
+    const w = canvas.clientWidth, h = canvas.clientHeight, scale = devicePixelRatio, c = canvas.getContext('2d')
+    if (canvas.width !== Math.round(w * scale) || canvas.height !== Math.round(h * scale)) { canvas.width = Math.round(w * scale); canvas.height = Math.round(h * scale) }
+    c.setTransform(scale, 0, 0, scale, 0, 0); c.clearRect(0, 0, w, h)
+    const shown = points.slice(Math.max(0, after(points, from) - 1), after(points, until) + 1)
+    let min = low, max = high
+    for (const [, v] of shown) { min = Math.min(min, v); max = Math.max(max, v) }
+    const x = t => (t - from) / (until - from) * w, y = v => h - 3 - (v - min) / (max - min) * (h - 6)
+    c.fillStyle = '#ff6b3d38'; for (const r of log.runs) if (r.ran !== false) c.fillRect(x(r.start), 0, Math.max(1, x(r.end) - x(r.start)), h)
+    c.strokeStyle = '#26302a'; c.lineWidth = 1; c.beginPath(); for (const v of [min, max]) { c.moveTo(0, y(v)); c.lineTo(w, y(v)) } c.stroke()
+    c.strokeStyle = '#c8f04a'; c.lineWidth = 2; c.lineJoin = 'round'; c.lineCap = 'round'; c.beginPath()
+    let before = null
+    for (const [t, v] of shown) {
+      if (before && stays) { c.lineTo(x(t), y(before[1])); c.lineTo(x(t), y(v)) }
+      else if (before && t - before[0] <= GAP_S) c.lineTo(x(t), y(v))
+      else { c.moveTo(x(t), y(v)); c.lineTo(x(t), y(v)) } // a dot when it stands alone
+      before = [t, v]
+    }
+    if (before && stays) c.lineTo(x(log.end), y(before[1]))
+    c.stroke()
+    c.fillStyle = '#a5afa3'; c.font = '10px system-ui'; c.textBaseline = 'top'; c.fillText(max.toFixed(digits), 2, 5); c.textBaseline = 'bottom'; c.fillText(min.toFixed(digits), 2, h - 5)
+    if (dragged !== null && pointed !== null) { c.fillStyle = '#eef2ec30'; c.fillRect(x(Math.min(dragged, pointed)), 0, Math.abs(x(pointed) - x(dragged)), h) }
+    if (pointed === null) { value.textContent = ''; continue }
+    c.strokeStyle = '#a5afa3'; c.lineWidth = 1; c.beginPath(); c.moveTo(x(pointed), 0); c.lineTo(x(pointed), h); c.stroke()
+    const p = points[after(points, pointed) - 1] // the last one heard by then, never a later one
+    value.textContent = `${pointed.toFixed(2)} s  ${p && (stays || pointed - p[0] <= GAP_S) ? `${p[1].toFixed(digits)} ${unit}` : '–'}`
+  }
+}
+function look(a, b) {
+  from = Math.max(0, a); until = Math.max(from + .1, Math.min(log.end, b))
+  $('range').textContent = `${from.toFixed(1)} to ${until.toFixed(1)} s of ${log.end.toFixed(1)}`
+  const inside = log.lines.filter(l => l.t >= from && l.t <= until)
+  $('lines').textContent = inside.slice(0, 500).map(l => JSON.stringify(l)).join('\n') + (inside.length > 500 ? `\n… ${inside.length - 500} more: look closer to see them` : '')
+  draw()
+}
+
+// ---- The rest ----
+function csv() { // a row for each line; what that line doesn't say stays empty
+  const COLUMNS = { t: l => l.t, ...Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`ch${i + 1}_us`, l => l.channels?.[i]])),
+    asked: l => l.motors && +l.motors.asked, on: l => l.motors && +l.motors.on, why: l => l.motors?.why, up_quality: l => l.link?.up_quality, up_dbm_1: l => l.link?.up_dbm[0], up_dbm_2: l => l.link?.up_dbm[1], up_snr: l => l.link?.up_snr, antenna: l => l.link?.antenna, rate: l => l.link?.rate, power_mw: l => l.link?.power_mw, down_quality: l => l.link?.down_quality, down_dbm: l => l.link?.down_dbm, down_snr: l => l.link?.down_snr,
+    volts: l => l.battery?.volts, amps: l => l.battery?.amps, mah: l => l.battery?.mah, percent: l => l.battery?.percent, pitch_rad: l => l.attitude?.[0], roll_rad: l => l.attitude?.[1], yaw_rad: l => l.attitude?.[2], mode: l => l.mode?.name, armed: l => l.mode && +l.mode.armed, refuses: l => l.mode && +l.mode.refuses }
+  // Text in quotes, and never a formula for a spreadsheet to run: a log may come from somebody else.
+  const cell = v => v == null ? '' : typeof v === 'number' ? v : `"${String(v).replace(/^[=+\-@\t\r]/, "'$&").replaceAll('"', '""')}"`
+  return [Object.keys(COLUMNS).join(','), ...log.lines.filter(l => l.t >= from && l.t <= until && !l.setup).map(l => Object.values(COLUMNS).map(get => cell(get(l))).join(','))].join('\r\n') + '\r\n'
+}
+function open(text, name) {
+  try { log = parse(text, name) } catch (problem) { return $('about').textContent = `${name}: ${problem.message}` }
+  document.querySelector('main').hidden = false; $('whole').disabled = $('csv').disabled = false
+  $('about').textContent = [name, log.setup?.drone, log.setup?.version, `${log.lines.length} lines`, log.bad && `${log.bad} damaged, left out`, !log.setup && 'older than 0.4, so the channels have no names'].filter(Boolean).join(' · ')
+  const number = (v, digits) => v == null ? '–' : v.toFixed(digits)
+  $('runs').replaceChildren(...log.runs.map(r => {
+    const row = document.createElement('tr'), ran = r.ran !== false, button = Object.assign(document.createElement('button'), { textContent: 'Show', onclick: () => look(r.start - 3, r.end + 3) })
+    button.ariaLabel = `Show what happened at ${r.start.toFixed(1)} s`
+    row.append(...[r.start.toFixed(2), ran ? number(r.end - r.start, 2) : 'refused', r.why, number(r.confirmed, 2), number(r.throttle, 1), number(r.lq, 0), number(r.volts, 1)].map(text => Object.assign(document.createElement('td'), { textContent: text })), document.createElement('td'))
+    row.lastChild.append(button); row.children[1].classList.toggle('ran', ran)
+    return row
+  }))
+  if (!log.runs.length) $('runs').innerHTML = '<tr><td colspan="8">Nobody asked for the motors.</td></tr>'
+  build(); look(0, log.end)
+}
+async function read(file) { if (file) { const mine = ++asked, text = await file.text(); if (mine === asked) { $('logs').value = ''; open(text, file.name) } } }
+$('file').onchange = () => { read($('file').files[0]); $('file').value = '' }
+ondragover = e => { e.preventDefault(); document.body.classList.add('over') }
+ondragleave = e => { if (!e.relatedTarget) document.body.classList.remove('over') }
+ondrop = e => { e.preventDefault(); document.body.classList.remove('over'); read(e.dataTransfer.files[0]) }
+onresize = () => log && draw()
+$('whole').onclick = () => look(0, log.end)
+$('csv').onclick = () => {
+  const url = URL.createObjectURL(new Blob([csv()], { type: 'text/csv' }))
+  Object.assign(document.createElement('a'), { href: url, download: `${log.name.replace(/\.jsonl$/, '')}.csv` }).click(); setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+const get = async path => { const r = await fetch(path, { headers: { 'X-Drone-Page': '1' } }); if (!r.ok) throw Error(await r.text()); return r }
+$('logs').onchange = async () => {
+  const name = $('logs').value, mine = ++asked
+  if (!name) return
+  try { const text = await (await get(`/logs/${name}`)).text(); if (mine === asked) open(text, name) } catch (problem) { if (mine === asked) $('about').textContent = `${name}: ${problem.message}` }
+}
+if (location.protocol.startsWith('http')) get('/logs/').then(r => r.json()).then(names => {
+  $('logs').hidden = false; $('logs').replaceChildren(new Option('Choose a log', ''), ...names.map(n => new Option(n, n)))
+}).catch(() => $('about').textContent = 'Rawstick gave no list of logs. A file can still be opened.')
+</script>
+</html>

@@ -1,0 +1,31 @@
+# How your drone is set up. Several drones: see the end. Copy this file to config.toml and make it match Betaflight.
+# The limits for the bench aren't here: they are in bridge.py, the same for everybody.
+
+# The first four letters of Betaflight's channel map (Receiver tab, or `map` in the CLI).
+# A is roll, E is pitch, T is throttle, R is yaw.
+channels = "AETR"
+
+# Betaflight's Modes tab: the AUX channel that arms, and the one that has Angle mode.
+# Both have to be on when that channel is at 2000. All other AUX channels are kept at 1000,
+# so nothing dangerous may be on there.
+arm = 1
+angle = 2
+
+# The module. Without a port the program looks for a CP2102 by itself.
+# port = "/dev/ttyUSB0"
+baud = 115200
+
+# Several drones: put channels, arm and angle under a name for each, and only the module above them.
+# Then start with a name: bridge.py whoop
+#
+# baud = 115200
+#
+# [whoop]
+# channels = "TREA"
+# arm = 1
+# angle = 2
+#
+# ["five inch"]
+# channels = "AETR"
+# arm = 1
+# angle = 3
