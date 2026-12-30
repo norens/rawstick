@@ -45,7 +45,8 @@ To start, the throttle has to be 0.
   is normal. What was never heard is missing.
 - `attitude` is pitch, roll and yaw in radians. `link`, `battery` and `mode` are as in `crsf.py`.
 - `motors.left` is how many seconds they may still run, or `null` when they are off. `against` is every reason
-  why they can't start now, `why` is why they stopped last.
+  why they can't start now, `why` is why they stopped last,
+  or why they didn't start, as long as that is still so.
 - `flies` is `program` or `page`: whether your sticks are used.
 - `channels` is what is sent to the drone, in µs.
 

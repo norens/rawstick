@@ -83,6 +83,47 @@ def test_motors_start_only_when_all_is_well(throttle, said, why):
     assert motors.step(1.3, True, 0, heard(1.3, link=70))
 
 
+def test_a_refusal_is_forgotten_when_it_is_over_but_not_why_the_motors_stopped():
+    motors = bridge.Motors()
+    motors.step(1, False, 0, heard(1))
+    assert not motors.step(1.1, True, 0, heard(1.1, refuses=True))
+    motors.step(1.2, False, 0, heard(1.2, refuses=True))
+    assert "refuses" in motors.why
+    motors.step(1.3, False, 0, heard(1.3))
+    assert motors.why == ""
+    assert motors.step(1.4, True, 0, heard(1.4))
+    assert not motors.step(5, True, 0, heard(5, link=0))
+    motors.step(5.1, False, 0, heard(5.1))
+    assert "link" in motors.why
+
+
+def test_what_stopped_a_program_stays_and_what_refused_it_goes():
+    drone = bridge.Drone(AIR65)
+    drone.heard = heard(bridge.time.monotonic())
+
+    def turn(motors, sticks=True):
+        drone.programs = {}
+        if sticks:
+            drone.steer("auto", {})
+        drone.ask({"page": "a", "source": "program", "motors": motors})
+        return drone.wanted()[1]
+
+    assert not turn(False) and not turn(True, sticks=False)
+    assert "no program" in drone.motors.why
+    assert not turn(False) and drone.motors.why == ""
+    assert turn(True) and not turn(True, sticks=False) and not turn(True, sticks=False)
+    assert not turn(False) and "no program" in drone.motors.why
+
+
+@pytest.mark.parametrize("volts, hint", [(0.7, True), (3.9, False), (None, False)])
+def test_on_usb_it_says_that_the_motors_have_no_power(volts, hint):
+    said = heard(1, refuses=True) | {"status": (1, {"refuses": ["DSHOT_TELEM"]})}
+    if volts:
+        said["battery"] = (1, {"volts": volts})
+    why, = bridge.Motors().against(1, 0, said)
+    assert "DSHOT_TELEM" in why and ("no battery" in why) == hint
+
+
 def test_a_button_down_from_the_beginning_starts_nothing():
     assert not bridge.Motors().step(0, True, 0, heard(0))
 

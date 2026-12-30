@@ -11,6 +11,7 @@
 | Waiting for the drone | Is the drone powered and bound? Do the major versions of ExpressLRS match? |
 | Linked, waiting for telemetry | Turn on telemetry in Betaflight, and a telemetry ratio such as 1:8 in the module |
 | The drone itself refuses to start | The page says why, in Betaflight's own words, such as THROTTLE or CALIB. On USB without a battery it always refuses, because the motors don't answer |
+| BATTERY LOW | Betaflight says that 10 % or less is left. It works that out from its own battery settings, so if the battery is full, check those |
 | The drone isn't in Angle mode | The AUX channel you named as `angle` has to turn on Angle mode at 2000 |
 | This page is open twice | Close the other one. After a reload, wait 3 seconds |
 | No joystick | Choose joystick mode on the radio, click the page, move a stick. Advanced shows what the browser sees |
