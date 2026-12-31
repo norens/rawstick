@@ -658,3 +658,189 @@ def test_a_module_that_comes_back_is_found_and_does_not_start_the_motors(monkeyp
         bridge.keep_talking(drone)
     assert tries == ["looking for the module", "write failed", "Found 0"] and closed == ports
     assert not any(armed[1][:100]) and any(armed[1][105:])
+
+
+THREE = bridge.Setup("TREA", arm=1, angle=2, horizon=1500, acro=1000)
+
+
+@pytest.mark.parametrize("wrong", [
+    {"acro": 1900}, {"horizon": 1500, "acro": 1400}, {"acro": 900}, {"acro": 2100}, {"horizon": "1500"},
+    {"horizon": True}, {"horizon": 1500.0}])
+def test_flight_modes_have_to_be_apart_and_on_the_channel(wrong):
+    with pytest.raises(ValueError):
+        bridge.Setup("TREA", arm=1, angle=2, **wrong)
+
+
+def flown(mode, was="ANGL", setup=THREE):
+    """A drone whose motors run, in Angle until now, and what it is asked for next."""
+    drone, now = bridge.Drone(setup), bridge.time.monotonic()
+    drone.heard = heard(now)
+    drone.ask({"page": "a", "source": "radio"})
+    drone.wanted()
+    drone.ask({"page": "a", "source": "radio", "motors": True})
+    assert drone.wanted()[1]
+    drone.heard = heard(now, armed=True, name=was)
+    drone.ask({"page": "a", "motors": True, "source": "radio"} | mode)
+    drone.frame()
+    return drone, round(crsf.microseconds(drone.sent[ANGLE]))
+
+
+def test_a_joystick_changes_the_flight_mode_of_running_motors():
+    assert flown({"mode": "horizon"})[1] == 1500
+    drone, us = flown({"mode": "acro"})
+    assert us == 1000 and drone.motors.until and drone.state()["motors"]["mode"] == "acro"
+    drone.asked_at -= 1  # the page is gone: stopped, and back in Angle
+    drone.frame()
+    assert not drone.motors.until and round(crsf.microseconds(drone.sent[ANGLE])) == 2000
+
+
+@pytest.mark.parametrize("said", [
+    {"mode": "turtle"}, {"mode": ["acro"]}, {"mode": 1000}, {}])
+def test_an_unknown_mode_is_angle(said):
+    assert flown(said)[1] == 2000
+
+
+def test_the_keyboard_changes_the_flight_mode_and_a_program_stays_in_angle():
+    assert flown({"mode": "acro", "source": "keyboard"})[1] == 1000
+    drone = bridge.Drone(THREE)
+    drone.steer("auto", {})
+    drone.ask({"page": "a", "source": "program", "mode": "acro"})
+    drone.frame()
+    assert drone.mode == "angle" and round(crsf.microseconds(drone.sent[ANGLE])) == 2000
+
+
+def test_a_mode_that_is_not_in_the_setup_stays_angle():
+    assert flown({"mode": "acro"}, setup=AIR65)[1] == 2000
+
+
+@pytest.mark.parametrize("mode, name", [("horizon", "HOR"), ("acro", "ACRO"), ("acro", "AIR")])
+def test_the_drone_has_to_follow_the_flight_mode(mode, name):
+    def fly(now, wanted, says):
+        return motors.step(now, True, 0.1, heard(now, armed=True, name=says), wanted)
+
+    motors = started()
+    assert fly(5, "angle", "ANGL") and fly(5.1, mode, "ANGL")  # telemetry is a little behind
+    assert fly(6, mode, name) and fly(9, mode, name)
+    assert fly(9.1, "angle", name) and fly(10, "angle", "ANGL")
+    assert not fly(12, "angle", name) and "Angle" in motors.why  # it fell back by itself
+
+    motors = started()
+    assert fly(5, "angle", "ANGL") and fly(5.1, mode, "ANGL") and fly(6.4, mode, "ANGL")
+    assert not fly(6.6, mode, "ANGL") and mode.capitalize() in motors.why  # it didn't follow
+
+    for says in ("!FS!", "RTH", "HOR" if mode == "acro" else "ACRO"):  # and no other one, at no time
+        motors = started()
+        assert fly(5, "angle", "ANGL") and not fly(5.1, mode, says)
+
+
+@pytest.mark.parametrize("name, starts", [("AIR", True), ("ACRO", True), ("ANGL", False), ("HOR", False)])
+def test_motors_start_in_any_mode_that_the_drone_is_in(name, starts):
+    motors = bridge.Motors()
+    motors.step(1, False, 0, heard(1, name=name), "acro")
+    assert motors.step(1.1, True, 0, heard(1.1, name=name), "acro") == starts
+    assert starts or "Acro" in motors.why
+
+
+def test_the_drone_hears_the_flight_mode_before_the_motors_start():
+    drone = bridge.Drone(THREE)
+    drone.ask({"page": "a", "source": "radio", "mode": "acro"})
+    drone.frame()
+    assert [round(crsf.microseconds(drone.sent[i])) for i in (ARM, ANGLE)] == [1000, 1000]
+
+
+def test_a_drone_that_does_not_follow_the_joystick_is_stopped():
+    drone, _ = flown({"mode": "acro"})
+    drone.motors.wished["angle"] -= 2  # it had its time, and still says Angle
+    assert not drone.wanted()[1] and "Acro" in drone.motors.why
+
+
+FLIGHT = bridge.Setup("TREA", arm=1, angle=2, horizon=1500, acro=1000, max_throttle=100, max_tilt=100,
+                      max_yaw=100, max_seconds=0)
+
+
+def test_the_limits_come_from_the_setup_and_no_request_passes_them():
+    drone = bridge.Drone(bridge.Setup("TREA", 1, 2, max_throttle=60, max_tilt=70, max_yaw=80))
+    want = {"roll": -0.7, "pitch": 0.7, "yaw": 0.8, "throttle": 0.6}
+    sticks = {"roll": -9, "pitch": 9, "yaw": 1, "throttle": 1}
+    drone.ask({"page": "a"} | sticks)
+    assert drone.wanted()[0] == pytest.approx(want)
+    drone.steer("auto", sticks)
+    drone.ask({"page": "a", "source": "program"})
+    assert drone.wanted()[0] == pytest.approx(want)
+    assert drone.about["limits"] == {k: abs(v) for k, v in want.items()}
+
+
+def test_without_limits_in_the_setup_they_are_those_for_the_bench():
+    assert AIR65.limits() == bridge.BENCH and AIR65.max_seconds == 15 and AIR65.start_flat and AIR65.bench()
+    for more in ({"max_throttle": 21}, {"max_seconds": 0}, {"max_seconds": 16}):
+        assert not bridge.Setup("TREA", 1, 2, **more).bench()
+
+
+@pytest.mark.parametrize("wrong", [
+    {"max_throttle": 0}, {"max_throttle": 101}, {"max_tilt": -1}, {"max_yaw": "50"}, {"max_yaw": True},
+    {"max_throttle": float("nan")}, {"max_seconds": -1}, {"max_seconds": float("inf")},
+    {"max_seconds": False}, {"start_flat": 0}])
+def test_wrong_limits_start_nothing(wrong):
+    with pytest.raises(ValueError):
+        bridge.Setup("TREA", 1, 2, **wrong)
+
+
+def test_the_time_limit_and_the_flat_start_are_the_setups_own():
+    motors = bridge.Motors(seconds=40, flat=False, bench=False)
+    motors.step(0, False, 0, heard(0, tilt=2.0))
+    assert motors.step(0.1, True, 0, heard(0.1, tilt=2.0))
+    assert motors.step(40, True, 1, heard(40, armed=True))
+    assert not motors.step(40.2, True, 1, heard(40.2, armed=True)) and "40 seconds" in motors.why
+
+
+def in_flight(monkeypatch):
+    """A drone without a time limit, ten minutes after its start."""
+    clock = types.SimpleNamespace(now=1000.0)
+    monkeypatch.setattr(bridge.time, "monotonic", lambda: clock.now)
+    drone = bridge.Drone(FLIGHT)
+    drone.no_module = ""
+
+    def fly(said, **more):
+        drone.heard = said(clock.now)
+        drone.ask({"page": "a", "source": "radio", "mode": "angle", "motors": True, "throttle": 0.5} | more)
+        return drone.wanted()[1]
+    assert not fly(heard, motors=False, throttle=0) and fly(heard, throttle=0)
+    clock.now += 600
+    assert fly(lambda now: heard(now, armed=True)) and drone.state()["motors"]["warnings"] == []
+    return drone, fly, clock
+
+
+@pytest.mark.parametrize("said, warning", [
+    (lambda now: {}, "telemetry"),
+    (lambda now: heard(now - 30, armed=True), "telemetry"),
+    (lambda now: heard(now, armed=True, link=10), "link"),
+    (lambda now: heard(now, armed=True, name="HOR"), "Angle"),
+])
+def test_in_flight_a_doubt_only_warns(monkeypatch, said, warning):
+    drone, fly, _ = in_flight(monkeypatch)
+    assert fly(said)
+    told = drone.state()["motors"]
+    assert warning in " ".join(told["warnings"]) and told["against"] == [] and told["left"] > 0
+
+
+@pytest.mark.parametrize("stop, why", [
+    (lambda d, fly, clock: fly(lambda now: heard(now, armed=True), motors=False), ""),
+    (lambda d, fly, clock: setattr(clock, "now", clock.now + 0.6), "page went quiet"),
+    (lambda d, fly, clock: d.module("gone"), "module"),
+    (lambda d, fly, clock: d.steer("watchdog", {"stop": True}), "asked to stop"),
+    (lambda d, fly, clock: fly(heard), "drone itself"),
+])
+def test_in_flight_these_still_stop_the_motors_until_the_button_is_let_go(monkeypatch, stop, why):
+    drone, fly, clock = in_flight(monkeypatch)
+    stop(drone, fly, clock)
+    assert not drone.wanted()[1] and why in drone.motors.why
+    if why:
+        assert not fly(heard, throttle=0)
+    assert not fly(heard, motors=False, throttle=0) and fly(heard, throttle=0)
+
+
+def test_in_flight_mode_a_start_still_needs_a_link_and_the_throttle_at_zero():
+    for said, throttle in ((heard(1, link=10), 0), ({}, 0), (heard(1), 0.1)):
+        motors = bridge.Motors(seconds=0, bench=False)
+        motors.step(1, False, 0, heard(1))
+        assert not motors.step(1.1, True, throttle, said)

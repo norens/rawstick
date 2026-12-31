@@ -13,6 +13,7 @@
 | The drone itself refuses to start | The page says why, in Betaflight's own words, such as THROTTLE or CALIB. On USB without a battery it always refuses, because the motors don't answer |
 | BATTERY LOW | Betaflight says that 10 % or less is left. It works that out from its own battery settings, so if the battery is full, check those |
 | The drone isn't in Angle mode | The AUX channel you named as `angle` has to turn on Angle mode at 2000 |
+| The drone isn't in Horizon or Acro mode | It didn't follow within 1.5 s. Compare `horizon` and `acro` in `config.toml` with Betaflight's Modes tab |
 | This page is open twice | Close the other one. After a reload, wait 3 seconds |
 | No joystick | Choose joystick mode on the radio, click the page, move a stick. Advanced shows what the browser sees |
 | No answer from the program | It has ended, or the tunnel has. Look at its terminal |

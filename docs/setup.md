@@ -28,7 +28,20 @@ Every drone has its channels in its own order, so Rawstick doesn't start until y
 | `channels = "AETR"` | Receiver tab, Channel Map: its first four letters |
 | `arm = 1` | Modes tab: the AUX channel of ARM. It has to be on at 2000 and off at 1000 |
 | `angle = 2` | Modes tab: the AUX channel of ANGLE. It has to be on at 2000 |
+| `horizon = 1500`, `acro = 1000` | optional. Modes tab: where the channel of ANGLE has to be for the other flight modes, in µs. Acro is where neither ANGLE nor HORIZON is on |
 | `port`, `baud` | your module; see the comments in the file |
+
+### Limits
+
+Without these lines the limits are for the bench. For flying read the [safety rules](safety.md) first.
+
+| In `config.toml` | Without it |
+|---|---|
+| `max_throttle`, `max_tilt`, `max_yaw` | 20, 40 and 50 percent of the full stick, up to 100. Tilt is roll and pitch |
+| `max_seconds` | 15. 0 is no limit |
+| `start_flat` | `true`: the motors start only when the drone lies flat |
+
+With `max_throttle` over 20 or `max_seconds` over 15 a doubt, such as a pause in telemetry, only warns.
 
 **Several drones?** Give each its own part with a name in `config.toml`, as at the end of the example, and start
 with that name: `uv run bridge.py whoop`. Without a name it doesn't start, it never guesses. The name is at the

@@ -23,7 +23,8 @@ The class `Rawstick` in that file is all a Python program needs; copy it.
 | `throttle` | 0 to 1 |
 | `stop` | `true` stops the motors at once, whoever flies, and prevents a start while you keep saying it |
 
-The numbers are shares of the bench limits: throttle 1 is 20 % on the drone. What you leave out, or what isn't
+The numbers are shares of the drone's limits, `setup.limits`: on the bench throttle 1 is 20 % on the drone, with
+`max_throttle = 100` it is all of it. What you leave out, or what isn't
 a number, is 0. The body may have 1000 bytes. The header is there so that a site in the browser can't do this.
 
 The motors stop, and the person has to let go of the button and hold it again, when:
@@ -31,7 +32,7 @@ The motors stop, and the person has to let go of the button and hold it again, w
 - you are silent for **0.5 s**. Send 20 to 50 times a second, also when nothing changes
 - a second program sends sticks under another name
 - the page is closed, loses the focus or gives the sticks to somebody else
-- any other safety rule says so: the link, telemetry, Angle mode, 15 s
+- any other [safety rule](safety.md) says so: on the bench the link, telemetry, Angle mode and 15 s
 
 To start, the throttle has to be 0.
 
@@ -44,9 +45,12 @@ To start, the throttle has to be 0.
 - `age` is seconds since it was heard. **Check it:** a value stays there after the drone has gone. About 0.3 s
   is normal. What was never heard is missing.
 - `attitude` is pitch, roll and yaw in radians. `link`, `battery` and `mode` are as in `crsf.py`.
-- `motors.left` is how many seconds they may still run, or `null` when they are off. `against` is every reason
+- `motors.left` is how many seconds they may still run, or `null` when they are off. Without a time limit it counts
+  down from a day; `setup.seconds` is 0 then. `against` is every reason
   why they can't start now, `why` is why they stopped last,
   or why they didn't start, as long as that is still so.
+- `motors.mode` is the flight mode asked for, always `angle` when a program flies.
+- `motors.warnings` is what would stop them on the bench, but in flight doesn't. `setup.bench` says which it is.
 - `flies` is `program` or `page`: whether your sticks are used.
 - `channels` is what is sent to the drone, in µs.
 

@@ -18,6 +18,15 @@ a stick. If something else moves, or for any other device, open the **Joystick**
 Find and move the stick you want. The browser remembers it for each device. The switch has to
 be seen down before it can start anything: after connecting, after any stop, and after leaving the window. Turn off the radio's own transmitter if it could reach the drone.
 
+**Angle, Horizon, Acro**: with `horizon` or `acro` in [config.toml](setup.md) the buttons under Mode change the flight
+mode at any time, with the keyboard or a joystick. A radio also does it with the switch you fly with, as long as its
+channel is among the axes; for anything else choose an axis or a button in the **Joystick** tab (a gamepad button needs
+*Turn round*, so that letting it go means Angle). What you did last counts, the button or the switch. The motors start
+in any mode, once the drone says that it is in it. Programs stay in Angle.
+
+**Limits** are for the bench until [config.toml](setup.md#limits) says more. Then the line at the top shows them, and
+warnings next to MOTORS ON while they run.
+
 **Fly** shows the drone in 3D and the sticks as they are sent; the grey field is how far the limits let them go.
 **Advanced** shows everything there is, raw: charts of the last minute, all channels, the link, the serial port,
 the radio's axes, and every type of frame the module sends, known or not. "Copy everything as JSON" is the best

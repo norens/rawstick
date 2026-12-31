@@ -19,9 +19,9 @@ It is for specialists with different drones and needs. Nothing about one drone g
 
 ## Safety
 - Propellers off and battery out unless the person at the drone has just said otherwise. Never send a motor start to a powered drone from a script: a person presses the button. Scripts first check that the voltage is under 2 V.
-- The program on the module's computer decides, never the page: link at least 70 %, fresh telemetry, Angle mode, throttle at zero, drone lying flat, one page only. Any doubt stops the motors, and the button has to be let go before a new start.
+- The program on the module's computer decides, never the page: link at least 70 %, fresh telemetry, the flight mode asked for, throttle at zero, drone lying flat, one page only. On the bench any doubt stops the motors; in flight it only warns, because a stop is a fall. Stop, the arm switch, a silent page or an unplugged joystick or module always stop them. After any stop the button has to be let go before a new start.
 - Programs can steer and stop, never start the motors.
-- Bench limits: 20 % throttle, 15 s. They are in the code on purpose, not in `config.toml`.
+- Without limits in `config.toml` they are for the bench: 20 % throttle, 15 s. A specialist can lift them there; don't add restrictions beyond `docs/safety.md` unasked.
 - Betaflight is only read (`crsf.QUESTIONS`), and never while the motors run: asking stretched the longest telemetry gap from 0.48 to 0.83 s, and at 1 s the rules stop the motors.
 - Listens on 127.0.0.1 only; checks Host and a header, so that other sites can't move the sticks.
 - Easter eggs never touch the motors, the sticks, a warning or a reason, and never hide the truth while the motors run.
