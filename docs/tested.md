@@ -9,6 +9,7 @@ Rawstick has flown nothing yet. This is everything that was tried, on what, and 
 | The page's tab is closed while the motors run | real Air65, 2026-12-30, from the log | stopped; the drone confirmed it 0.22 s later |
 | The radio is unplugged while the motors run | the same | stopped, because the page went quiet for half a second; the drone confirmed it 0.17 s later |
 | The module is unplugged while the motors run | real Air65, 2026-12-30, seen by eye | they stopped at once, by the drone's own failsafe |
+| USB power, a flat battery, a full one | Chrome on macOS, 2026-12-30, with a **simulated** drone | the page says that the motors have no power, warns, and is ready |
 | Looking at logs | Chrome on macOS, 2026-12-30, with the four logs of the real module and drone | the same starts, stops and reasons as read by hand |
 | A program that steers, to the real module | `examples/sway.py` on a Mac, module on Linux, no drone, 2026-12-30, from the log | the roll channel went from 1400 to 1600 µs, the limit |
 | A program that steers | `examples/sway.py`, Chrome on macOS, 2026-12-30, with a **simulated** drone | steers; only the button starts the motors |

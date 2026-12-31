@@ -42,6 +42,7 @@ STOPPED = "the program asked to stop"
 TWICE = "this page is open twice, close the other one"
 START_S = 2.0  # by then telemetry has to say that the motors run
 LEAST_LINK = 70  # percent
+NO_BATTERY_V = 2.0  # less than any battery: the drone runs on USB
 LEVEL_RAD = 0.45  # it starts only when it lies about flat
 
 
@@ -121,12 +122,17 @@ class Motors:
         self.until = None  # when they stop by themselves
         self.let_go = False
         self.why = ""
+        self.refused = False  # why they didn't start, rather than why they stopped
 
     def stop(self, why):
         """And the button has to be let go before the next start."""
         if self.until is not None:
-            self.why = why
+            self.why, self.refused = why, False
         self.until, self.let_go = None, False
+
+    def refuse(self, why):
+        if why != self.why:  # else it is what stopped them just now
+            self.why, self.refused = why, True
 
     def step(self, now, asked, throttle, heard):
         """`asked` is None when the page has gone quiet, which doesn't count as letting go.
@@ -136,6 +142,8 @@ class Motors:
             return False
         if not asked:
             self.until, self.let_go = None, True
+            if self.refused and self.why not in self.against(now, throttle, heard):
+                self.why = ""  # it is over; what stopped running motors stays
             return False
         why = next(iter(self.against(now, throttle, heard)), "")
         if self.until is None and self.let_go and not why:
@@ -143,6 +151,7 @@ class Motors:
         if self.until is not None and now >= self.until:
             why = f"{RUN_S:.0f} seconds are over"
         if why and (self.until is not None or self.let_go):
+            self.refused = self.until is None
             self.until, self.why = None, why
         elif self.until is not None:
             self.why = ""
@@ -172,6 +181,9 @@ class Motors:
             why.append("the drone says its motors are on already")
         if mode and mode["refuses"]:
             because = ", ".join((fresh("status", 4) or {"refuses": []})["refuses"])
+            battery = fresh("battery", 4)
+            if "DSHOT_TELEM" in because and battery and battery["volts"] < NO_BATTERY_V:
+                because += " (no battery, the motors have no power)"
             why.append("the drone itself refuses to start" + (f": {because}" if because else ""))
         if attitude and max(abs(attitude[0]), abs(attitude[1])) > LEVEL_RAD:
             why.append("lay the drone flat")
@@ -260,7 +272,7 @@ class Drone:
             if fresh and why:
                 self.motors.stop(why)
                 if self.start:
-                    self.motors.why = why
+                    self.motors.refuse(why)
                 return sticks, False
             on = self.motors.step(now, self.start if fresh else None, sticks["throttle"], self.heard)
             return sticks, on
