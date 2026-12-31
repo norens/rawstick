@@ -7,8 +7,8 @@ the motors can start again.
 stops the motors. With `max_throttle` over 20 or `max_seconds` over 15 (or 0, no limit) it is for **flight**: a doubt
 only warns, because a stop would drop the drone.
 
-**On the bench the propellers are off.** Nothing here can check that. Rawstick has flown nothing yet, so whoever
-lifts the limits is the first to try.
+**On the bench the propellers are off.** Nothing here can check that. Rawstick has made only a few short flights
+([what was tested](tested.md)).
 
 Tests are in `test_bridge.py`.
 

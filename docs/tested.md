@@ -1,9 +1,13 @@
 # What was tested
 
-Rawstick has flown nothing yet. This is everything that was tried, on what, and what came out of it.
+Rawstick has made a few short flights, by one person with one drone. This is everything that was tried, on what, and
+what came out of it.
 
 | What | How | Result |
 |---|---|---|
+| Flying in Acro with a radio, full limits | real Air65 with propellers, TBS Mambo on a Mac, module and program on Linux, Wi-Fi between them, 2026-12-31, from the log and the pilot | three runs of 3 to 7 s, up to 53 % throttle: it flies, but reacts late. In one it tumbled and Betaflight switched itself off; the program followed |
+| A pause in the network | the same, on the ground | half a second without the page stopped the motors. In the air that is a fall |
+| Flying in Angle with the keyboard, full limits | the same drone, 2026-12-31, from the log | four runs of 3 to 9 s, up to 54 % throttle. An arrow is a full tilt: it turned over |
 | Every safety rule of the program | `pytest`, with a simulated drone, on macOS and Linux | passes |
 | Questions to Betaflight | real Air65, 2026-12-30, from the log | all five answered; right after the battery it refused because of RXLOSS, BOOTGRACE, CALIB. The ESCs of the Air65 give no temperature, volts or amps |
 | The page's tab is closed while the motors run | real Air65, 2026-12-30, from the log | stopped; the drone confirmed it 0.22 s later |
@@ -24,6 +28,6 @@ Rawstick has flown nothing yet. This is everything that was tried, on what, and 
 \* The propellers were on, against the rule above. The drone didn't take off at the 20 % limit, with the battery
 about 21 % full. That is one observation, not a safe limit: a full battery pushes harder.
 
-**Not tested:** Horizon, Acro and any limits above those of the bench on a real drone, a program that steers a real drone, a real gamepad (only a simulated one), any channel order but
-TREA on a drone, the module on macOS, a link lost by distance while the motors run, any flight, any other drone or
+**Not tested:** Horizon and a change of flight mode in the air on a real drone, a longer flight, flying with everything on one computer, a program that steers a real drone, a real gamepad (only a simulated one), any channel order but
+TREA on a drone, the module on macOS, a link lost by distance while the motors run, any other drone or
 module, Windows.

@@ -22,7 +22,7 @@ A program may steer. Only a person has the key.
 </div>
 
 > [!WARNING]
-> **For the bench, without propellers. It has flown nothing yet.** The motors run for at most 15 seconds, at up to
+> **For the bench, without propellers. It has made only a few short flights.** The motors run for at most 15 seconds, at up to
 > 20 % throttle, until you set your own limits in `config.toml`. Read the [safety rules](docs/safety.md) first.
 
 You plug an ExpressLRS module into USB. Rawstick owns the radio link, checks every rule before a motor may turn, and
