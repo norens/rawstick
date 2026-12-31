@@ -76,7 +76,7 @@
 <script>
 const page = crypto.randomUUID()
 const $ = id => document.getElementById(id), held = new Set(), deg = 180 / Math.PI
-let flight = 'angle', bySwitch = false // Angle, Horizon or Acro, when config.toml has them, and whether the joystick has a switch for it
+let flight = 'angle', switchOf = null, switchAt = null // Angle, Horizon or Acro, the last one chosen; the joystick whose switch was read last, and what it said
 let motors = false, holding = null, throttle = 0, want = null, shown = [0, 0, 0], heading = null, busy = false, armed = false, radioWas = null, switchWas = true, rolledAt = -Infinity, askedAt = 0, last = performance.now(), state = null, wantsAnswers = false
 const SOURCES = ['keyboard', 'radio', 'program']
 let source = SOURCES.includes(localStorage.getItem('source')) ? localStorage.getItem('source') : 'keyboard'
@@ -84,7 +84,7 @@ const put = (id, text) => { if ($(id).textContent !== text) $(id).textContent = 
 
 // ---- What the pilot does ----
 // After this the radio's switch counts as up, so it has to be seen down before it can start anything.
-const release = () => { held.clear(); throttle = 0; motors = false; holding = null; switchWas = true; flight = 'angle' }
+const release = () => { held.clear(); throttle = 0; motors = false; holding = null; switchWas = true }
 // e.code, so that the keys work in any keyboard layout
 addEventListener('keydown', e => {
   if (!document.querySelector(`[data-k="${e.code}"]`) || e.ctrlKey || e.metaKey || (e.code !== 'Escape' && (source !== 'keyboard' || e.target.matches?.('select')))) return
@@ -106,7 +106,7 @@ $('go').onkeyup = $('go').onblur = () => holding = null
 const axis = (plus, minus) => held.has(plus) - held.has(minus)
 
 function choose(name) { // changing it stops the motors
-  if (name !== source) release()
+  if (name !== source) { release(); flight = 'angle'; switchOf = null }
   source = name
   localStorage.setItem('source', name)
   for (const n of SOURCES) $(`use-${n}`).setAttribute('aria-pressed', n === name)
@@ -138,13 +138,15 @@ const read = (pad, [from, turned]) => { const v = raw(pad, from); return Number.
 function readRadio() {
   const radio = source === 'radio' && state && !finding ? findRadio() : undefined
   if ((radio?.id ?? null) !== radioWas) { release(); radioWas = radio?.id ?? null }
-  if (!radio) { throttle = 0; bySwitch = false; return { roll: 0, pitch: 0, yaw: 0 } }
+  if (!radio) { throttle = 0; return { roll: 0, pitch: 0, yaw: 0 } }
   const map = mapOf(radio), on = read(radio, map.arm) > .5, up = read(radio, map.throttle) ?? 1 // without a throttle it can't start
   if (on && !switchWas) { motors = true; askedAt = performance.now() }
   if (!on && switchWas && motors) release()
   switchWas = on
-  const at = read(radio, map.mode)
-  bySwitch = at !== null; if (bySwitch) flight = modeAt(1500 + 500 * at)
+  if (radio.id !== switchOf) { switchOf = radio.id; switchAt = null }
+  // Only a move of the switch counts, so that a button on the page can change the mode too.
+  const at = read(radio, map.mode), says = at === null ? null : modeAt(1500 + 500 * at)
+  if (says !== switchAt) { switchAt = says; flight = says ?? flight }
   // The stick may not reach the very bottom, or not rest in the very middle.
   throttle = Math.max(0, (map.centred ? up : (up + 1) / 2) - .05) / .95
   return { roll: read(radio, map.roll) ?? 0, pitch: read(radio, map.pitch) ?? 0, yaw: read(radio, map.yaw) ?? 0 }
@@ -205,7 +207,6 @@ async function tell() {
     throttle = Math.max(0, Math.min(1, throttle + axis('KeyW', 'KeyS') * dt * .6))
     sticks = { roll: axis('ArrowRight', 'ArrowLeft'), pitch: axis('ArrowUp', 'ArrowDown'), yaw: axis('KeyD', 'KeyA') }
   }
-  if (source !== 'radio') { flight = 'angle'; bySwitch = false }
   const asked = motors, question = wantsAnswers
   wantsAnswers = false
   try {
@@ -228,11 +229,13 @@ function show(s) {
   put('now', !s ? 'No answer from the program' : s.no_module ? 'Waiting for the module' : !link?.up_quality ? 'Waiting for the drone' : attitude ? 'Live from the drone' : 'Linked, waiting for telemetry')
   // Betaflight works the percent out from its own battery settings, so it fits any number of cells.
   const low = battery && battery.volts >= 2 && battery.percent <= 10, m = s?.motors
+  const rules = s && (s.setup.bench ? 'Take the propellers off.' : `Throttle up to ${Math.round(s.setup.limits.throttle * 100)} %, ${s.setup.seconds ? `${s.setup.seconds} s` : 'no time limit'}.`)
+  const running = armed || m && m.left !== null, on = ['MOTORS ON', low && `BATTERY LOW: ${battery.volts.toFixed(1)} V, ${battery.percent} %`, ...m?.warnings ?? []].filter(Boolean).join('. ')
   const off = [low && `BATTERY LOW: ${battery.volts.toFixed(1)} V, ${battery.percent} %. Change it.`, m?.why && `Motors off: ${m.why}.`, link && m?.left === null && m.against.length && m.against[0] !== m.why && `Can't start: ${m.against[0]}.`].filter(Boolean).join(' ')
   $('volts').classList.toggle('low', !!low)
-  put('why', armed ? 'MOTORS ON' : s?.no_module ? s.no_module : source === 'radio' && !radioWas ? 'No joystick. Connect it (a radio in USB joystick mode), click here and move a stick.' : off ? off : source === 'program' && s ? s.programs.length ? `Sticks from ${s.programs.map(p => p.name).join(', ')}. Take the propellers off.` : 'No program sends sticks yet.' : 'Take the propellers off.')
+  put('why', running ? on : s?.no_module ? s.no_module : source === 'radio' && !radioWas ? 'No joystick. Connect it (a radio in USB joystick mode), click here and move a stick.' : off ? off : source === 'program' && s ? s.programs.length ? `Sticks from ${s.programs.map(p => p.name).join(', ')}. ${rules}` : 'No program sends sticks yet.' : rules ?? '')
   $('go').classList.toggle('on', motors); $('go').disabled = source === 'radio' && !motors
-  put('go', motors ? `Stop${left ? ` (${Math.ceil(left)} s left)` : ''}` : source === 'radio' ? 'Start with the joystick' : 'Hold 2 s to start the motors')
+  put('go', motors ? `Stop${left && s.setup.seconds ? ` (${Math.ceil(left)} s left)` : ''}` : source === 'radio' ? 'Start with the joystick' : 'Hold 2 s to start the motors')
   $('drone').classList.toggle('stale', !attitude)
   if (attitude) { want = attitude; heading ??= attitude[2] } else heading = null
   if (s) { document.querySelector('h1').title = `${s.setup.version}: it waits for the module as long as it takes`; put('which', s.setup.drone ?? '') }
@@ -245,7 +248,7 @@ function show(s) {
   put('roll-name', attitude && Math.abs(attitude[1]) > 2.6 ? 'Roll. G’day, Australia' : 'Roll')
   put('mode', mode?.name ?? '–')
   const modes = Object.keys(s?.setup.modes ?? {}); $('modes').hidden = modes.length < 2
-  for (const b of $('modes').children) { b.hidden = !modes.includes(b.value); b.disabled = source !== 'radio' || bySwitch || !motors; b.setAttribute('aria-pressed', b.value === flight) }
+  for (const b of $('modes').children) { b.hidden = !modes.includes(b.value); b.disabled = source === 'program'; b.setAttribute('aria-pressed', b.value === (source === 'program' ? 'angle' : flight)) }
   if (!s) return put('throttle', '–')
   const { places, limits } = s.setup, us = n => s.channels[places[n]]
   put('throttle', `${Math.round((us('throttle') - 1000) / 10)} %`)
@@ -321,7 +324,7 @@ function showAdvanced(s, { link, attitude, battery, mode }) {
     ['Quality down *', link?.down_quality, ' %'], ['Signal down', link?.down_dbm, ' dBm'], ['SNR down', link?.down_snr, ' dB'], ['Power', link?.power_mw, ' mW'], ['Packet rate', link?.rate], ['Heard', age('link'), ' s ago']])
   list('d-drone', [['Battery', battery?.volts.toFixed(1), ' V'], ['Current', battery?.amps.toFixed(1), ' A'], ['Used', battery?.mah, ' mAh'], ['Left', battery?.percent, ' %'], ['Heard', age('battery'), ' s ago'], ['Roll', angle(1), '°'], ['Pitch', angle(0), '°'], ['Yaw', angle(2), '°'], ['Heard', age('attitude'), ' s ago'],
     ['Mode', mode?.name], ['Heard', age('mode'), ' s ago']])
-  list('d-motors', [['Drone says', mode && (mode.armed ? 'on' : mode.refuses ? 'off, refuses' : 'off, ready')], ['Page asks', m && (m.asked ? 'on' : 'off')], ['Sticks from', s && (s.flies === 'program' ? s.programs.map(p => p.name).join(', ') || 'no program' : source)], ['Mode asked', m?.mode], ['Time left', m?.left, ' s'], ['Last stop', m?.why || null]])
+  list('d-motors', [['Drone says', mode && (mode.armed ? 'on' : mode.refuses ? 'off, refuses' : 'off, ready')], ['Page asks', m && (m.asked ? 'on' : 'off')], ['Sticks from', s && (s.flies === 'program' ? s.programs.map(p => p.name).join(', ') || 'no program' : source)], ['Mode asked', m?.mode], ['Time left', m && m.left !== null && !s.setup.seconds ? 'no limit' : m?.left, m && m.left !== null && !s.setup.seconds ? '' : ' s'], ['Warnings', m?.warnings?.join(', ') || null], ['Last stop', m?.why || null]])
   const v = k => s?.[k]?.value, st = v('status'), q = s?.questions
   list('d-asked', [['Firmware', v('variant') && `${v('variant')} ${v('version') ?? ''}`], ['Craft name', v('craft')], ['Refuses because', st && (st.refuses.join(', ') || 'nothing')], ['PID, rate profile', st && `${st.pid_profile}, ${st.rate_profile}`], ['Load', st?.load_percent, ' %'], ['Loop', st?.loop_us, ' µs'], ['CPU', st?.celsius, ' °C'], ['I2C errors', st?.i2c_errors], ['Sensors, bits', st?.sensors.toString(2)], ['Modes, bits', st?.modes.toString(2)], ['Needs a reboot', st?.reboot_needed === undefined ? null : st.reboot_needed ? 'yes' : 'no'], ['Heard', age('status'), ' s ago']])
   $('ask').disabled = !mode || motors || armed || !!q?.open

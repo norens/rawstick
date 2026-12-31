@@ -4,8 +4,8 @@
 # ///
 """Connects the page to a real drone: sticks go out over the ELRS module, telemetry comes back.
 
-For the bench, without propellers: the motors run for a few seconds at low throttle. Motors decides
-here, not in the page, when they may start and when they have to stop.
+Motors decides here, not in the page, when the motors may start and when they have to stop. Without
+other limits in config.toml they run for a few seconds at low throttle: for the bench, without propellers.
 Runs on the computer that has the module, and listens on that computer only.
 """
 
@@ -31,11 +31,12 @@ PORT = 8075
 LOGS = Path(__file__).with_name("logs")
 HOSTS = {f"localhost:{PORT}", f"127.0.0.1:{PORT}"}
 LOW, MIDDLE, HIGH = 1000.0, 1500.0, 2000.0
-MOST = {"roll": 0.4, "pitch": 0.4, "yaw": 0.5, "throttle": 0.2}  # share of the full stick
+BENCH = {"roll": 0.4, "pitch": 0.4, "yaw": 0.5, "throttle": 0.2}  # share of the full stick, unless config.toml says more
 PAGE_GONE_S = 0.5  # without news from the page the motors stop and the sticks go to the middle
 PROGRAM_GONE_S = 0.5  # the same for a program, when it is the one that flies
 OTHER_PAGE_S = 3.0  # a page in the background asks only once a second
-RUN_S = 15.0
+RUN_S = 15
+NO_LIMIT_S = 86400  # no time limit: a day, so that "seconds left" stays a number for programs
 ANSWER_S = 2.0  # how long the drone has to answer a question
 QUIET_S = 30.0  # after no answer it isn't asked by itself for so long
 STOPPED = "the program asked to stop"
@@ -50,7 +51,7 @@ LEVEL_RAD = 0.45  # it starts only when it lies about flat
 
 @dataclass(frozen=True)
 class Setup:
-    """How the drone is set up, from config.toml. The limits aren't part of it on purpose."""
+    """How the drone is set up, from config.toml. What it doesn't say about limits is for the bench."""
 
     channels: str  # Betaflight's map, such as TREA
     arm: int  # AUX channels, from 1
@@ -60,6 +61,11 @@ class Setup:
     name: str = ""
     horizon: int | None = None  # µs on the channel of angle, which itself is at 2000
     acro: int | None = None
+    max_throttle: float = BENCH["throttle"] * 100  # percent of the full stick
+    max_tilt: float = BENCH["roll"] * 100
+    max_yaw: float = BENCH["yaw"] * 100
+    max_seconds: float = RUN_S  # 0 is no limit
+    start_flat: bool = True
 
     def __post_init__(self):
         if type(self.channels) is not str or sorted(self.channels) != list("AERT"):
@@ -77,6 +83,22 @@ class Setup:
             raise ValueError("port must be text and baud a number")
         if type(self.name) is not str:
             raise ValueError("name must be text")
+        if any(type(v) not in (int, float) or not 0 < v <= 100
+               for v in (self.max_throttle, self.max_tilt, self.max_yaw)):
+            raise ValueError("max_throttle, max_tilt and max_yaw must be over 0 and up to 100, in percent")
+        if type(self.max_seconds) not in (int, float) or not 0 <= self.max_seconds <= NO_LIMIT_S:
+            raise ValueError("max_seconds must be a number of seconds, or 0 for no limit")
+        if type(self.start_flat) is not bool:
+            raise ValueError("start_flat must be true or false")
+
+    def limits(self):
+        """How far each stick goes, as a share of the full stick."""
+        return {"roll": self.max_tilt / 100, "pitch": self.max_tilt / 100, "yaw": self.max_yaw / 100,
+                "throttle": self.max_throttle / 100}
+
+    def bench(self):
+        """Whether it can't leave the bench. Else a stop is a fall, so a doubt only warns."""
+        return self.max_throttle <= BENCH["throttle"] * 100 and 0 < self.max_seconds <= RUN_S
 
     def modes(self):
         """The flight modes this drone has, and where each is on the channel of angle, in µs."""
@@ -117,10 +139,10 @@ def read_setup(path, wanted=None):
         sys.exit(f"{path}: {problem}")
 
 
-def clean(said):
+def clean(said, limits=BENCH):
     """The sticks a page asked for, within limits. Anything that isn't a number counts as 0."""
     sticks = {}
-    for name, most in MOST.items():
+    for name, most in limits.items():
         value = said.get(name, 0) if isinstance(said, dict) else 0
         good = type(value) in (int, float) and abs(value) < 1e9  # false for NaN too
         value = max(-1.0, min(1.0, value)) if good else 0.0
@@ -128,11 +150,17 @@ def clean(said):
     return sticks
 
 
-class Motors:
-    """Whether the arm channel is high. Any doubt stops the motors, and then the page has to let go
-    of its button before they can start again."""
+def fresh(heard, what, now, most_s=1.0):
+    when, value = heard.get(what, (-math.inf, None))
+    return value if now - when < most_s else None
 
-    def __init__(self):
+
+class Motors:
+    """Whether the arm channel is high. On the bench any doubt stops the motors, in flight it only warns.
+    After any stop the page has to let go of its button before they can start again."""
+
+    def __init__(self, seconds=RUN_S, flat=True, bench=True):
+        self.run_s, self.flat, self.bench = seconds or NO_LIMIT_S, flat, bench
         self.until = None  # when they stop by themselves
         self.let_go = False
         self.why = ""
@@ -163,9 +191,9 @@ class Motors:
             return False
         why = next(iter(self.against(now, throttle, heard)), "")
         if self.until is None and self.let_go and not why:
-            self.until = now + RUN_S
+            self.until = now + self.run_s
         if self.until is not None and now >= self.until:
-            why = f"{RUN_S:.0f} seconds are over"
+            why = f"{self.run_s:g} seconds are over"
         if why and (self.until is not None or self.let_go):
             self.refused = self.until is None
             self.until, self.why = None, why
@@ -174,13 +202,9 @@ class Motors:
         self.let_go = False
         return self.until is not None
 
-    def against(self, now, throttle, heard):
-        """Every reason why the motors may not start, or may not go on if they run."""
-        def fresh(what, most_s=1.0):
-            when, value = heard.get(what, (-math.inf, None))
-            return value if now - when < most_s else None
-
-        link, mode, attitude = fresh("link"), fresh("mode"), fresh("attitude")
+    def doubts(self, now, heard):
+        """What makes it unsure that the drone hears us and does what it is asked for."""
+        link, mode, attitude = (fresh(heard, what, now) for what in ("link", "mode", "attitude"))
         running = self.until is not None
         why = []
         if not link or link["up_quality"] < LEAST_LINK:
@@ -190,23 +214,32 @@ class Motors:
         # While they run the mode may change, and telemetry says so a little later.
         wished = max(self.wished, key=self.wished.get)
         allowed = [m for m, at in self.wished.items() if m == wished or running and now - at < MODE_S]
-        if not running and wished != "angle":
-            why.append("choose Angle mode to start")
-        elif mode and not any(mode["name"] in MODES[m] for m in allowed):
+        if mode and not any(mode["name"] in MODES[m] for m in allowed):
             why.append(f"the drone isn't in {wished.capitalize()} mode")
+        return why
+
+    def warnings(self, now, heard):
+        """The doubts that don't stop running motors, because the drone would fall."""
+        return [] if self.bench or self.until is None else self.doubts(now, heard)
+
+    def against(self, now, throttle, heard):
+        """Every reason why the motors may not start, or may not go on if they run."""
+        mode, attitude = fresh(heard, "mode", now), fresh(heard, "attitude", now)
+        running = self.until is not None
+        why = self.doubts(now, heard) if self.bench or not running else []
         if running:
-            if mode and not mode["armed"] and now > self.until - RUN_S + START_S:
+            if mode and not mode["armed"] and now > self.until - self.run_s + START_S:
                 why.append("the drone itself didn't start the motors, or stopped them")
             return why
         if mode and mode["armed"]:
             why.append("the drone says its motors are on already")
         if mode and mode["refuses"]:
-            because = ", ".join((fresh("status", 4) or {"refuses": []})["refuses"])
-            battery = fresh("battery", 4)
+            because = ", ".join((fresh(heard, "status", now, 4) or {"refuses": []})["refuses"])
+            battery = fresh(heard, "battery", now, 4)
             if "DSHOT_TELEM" in because and battery and battery["volts"] < NO_BATTERY_V:
                 because += " (no battery, the motors have no power)"
             why.append("the drone itself refuses to start" + (f": {because}" if because else ""))
-        if attitude and max(abs(attitude[0]), abs(attitude[1])) > LEVEL_RAD:
+        if self.flat and attitude and max(abs(attitude[0]), abs(attitude[1])) > LEVEL_RAD:
             why.append("lay the drone flat")
         if throttle > 0:
             why.append("the throttle isn't at zero")
@@ -218,7 +251,7 @@ def channels(setup, sticks, armed=False, mode="angle"):
     for stick in ("roll", "pitch", "yaw"):
         us[place[stick]] = MIDDLE + 500 * sticks[stick]
     us[place["throttle"]] = LOW + 1000 * sticks["throttle"]
-    us[place["angle"]] = setup.modes()[mode] if armed else HIGH  # at rest always Angle
+    us[place["angle"]] = setup.modes()[mode]
     us[place["arm"]] = HIGH if armed else LOW
     return [crsf.channel(v) for v in us]
 
@@ -226,13 +259,14 @@ def channels(setup, sticks, armed=False, mode="angle"):
 class Drone:
     def __init__(self, setup, note=lambda what, value: None):
         self.setup = setup
-        self.about = {"version": VERSION, "drone": setup.name, "places": setup.places(), "limits": MOST,
-                      "modes": setup.modes()}
+        self.about = {"version": VERSION, "drone": setup.name, "places": setup.places(), "limits": setup.limits(),
+                      "modes": setup.modes(), "seconds": setup.max_seconds, "bench": setup.bench()}
         note("setup", self.about)
         self.note, self.noted = note, {}  # note() writes to the log; what it was told last
         self.lock = threading.Lock()
         self.sticks, self.asked_at = clean({}), -math.inf
-        self.start, self.motors = False, Motors()
+        self.start = False
+        self.motors = Motors(setup.max_seconds, setup.start_flat, setup.bench())
         self.page, self.pages = None, {}  # who has the sticks, and when each page last asked
         self.mode = "angle"  # the flight mode the page wants
         self.by_program = False  # the page lets a program move the sticks
@@ -260,9 +294,9 @@ class Drone:
             if by_program != self.by_program:
                 self.motors.stop("somebody else got the sticks")
             self.by_program = by_program
-            self.page, self.sticks, self.asked_at = page, clean(said), now
-            # Only with a stick that stays where it is put: a key is all or nothing, too much for Acro.
-            mode = said.get("mode") if isinstance(said, dict) and said.get("source") == "radio" else None
+            self.page, self.sticks, self.asked_at = page, clean(said, self.setup.limits()), now
+            # A program always flies in Angle: it hears the drone too seldom to level it by itself.
+            mode = said.get("mode") if isinstance(said, dict) and not by_program else None
             self.mode = mode if type(mode) is str and mode in self.setup.modes() else "angle"
             self.start = isinstance(said, dict) and said.get("motors") is True
             if isinstance(said, dict) and said.get("question") is True and not self.asks:
@@ -274,7 +308,7 @@ class Drone:
         now, stop = time.monotonic(), said.get("stop") is True
         with self.lock:
             self.programs = {n: p for n, p in self.programs.items() if now - p[0] < PROGRAM_GONE_S}
-            self.programs[name] = (now, clean(said), stop)
+            self.programs[name] = (now, clean(said, self.setup.limits()), stop)
             if stop:
                 self.motors.stop(STOPPED)
 
@@ -289,18 +323,20 @@ class Drone:
         """The sticks to send now, and whether the motors are to run."""
         now = time.monotonic()
         with self.lock:
-            fresh = now - self.asked_at < PAGE_GONE_S
-            sticks, why = self.sticks if fresh else clean({}), ""
-            if fresh and self.by_program:
+            here = now - self.asked_at < PAGE_GONE_S
+            sticks, why = self.sticks if here else clean({}), ""
+            if not here:
+                self.mode = "angle"
+            if here and self.by_program:
                 sticks, why = self._program(now)
             if self.motors.until is None and len(self.pages) > 1:
                 why = TWICE
-            if fresh and why:
+            if here and why:
                 self.motors.stop(why)
                 if self.start:
                     self.motors.refuse(why)
                 return sticks, False
-            on = self.motors.step(now, self.start if fresh else None, sticks["throttle"], self.heard,
+            on = self.motors.step(now, self.start if here else None, sticks["throttle"], self.heard,
                                   self.mode)
             return sticks, on
 
@@ -314,7 +350,8 @@ class Drone:
             if self.sent_at is not None:
                 self.gaps.append(now - self.sent_at)
             self.sent_at = now
-        told = {"asked": self.start, "on": on, "why": self.motors.why, "mode": self.mode}
+            told = {"asked": self.start, "on": on, "why": self.motors.why, "mode": self.mode,
+                    "warnings": self.motors.warnings(now, self.heard)}
         if self.by_program:
             told["programs"] = list(self.programs)
         for what, value in (("motors", told),
@@ -392,7 +429,8 @@ class Drone:
             if left is None and len(self.pages) > 1:
                 against.insert(0, TWICE)
             told["motors"] = {"asked": self.start, "left": left, "why": self.motors.why,
-                              "against": against, "mode": self.mode}
+                              "against": against, "mode": self.mode,
+                              "warnings": self.motors.warnings(now, self.heard)}
             told["programs"] = [{"name": n, "age": round(now - t, 2), "sticks": s, "stop": stop}
                                 for n, (t, s, stop) in self.programs.items()
                                 if now - t < PROGRAM_GONE_S]

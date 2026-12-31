@@ -1,5 +1,4 @@
 # How your drone is set up. Several drones: see the end. Copy this file to config.toml and make it match Betaflight.
-# The limits for the bench aren't here: they are in bridge.py, the same for everybody.
 
 # The first four letters of Betaflight's channel map (Receiver tab, or `map` in the CLI).
 # A is roll, E is pitch, T is throttle, R is yaw.
@@ -11,11 +10,19 @@ channels = "AETR"
 arm = 1
 angle = 2
 
-# Other flight modes on the same channel as angle, if you want to change them with a joystick while the motors
-# run: where that channel has to be, in µs. Acro is where neither Angle nor Horizon is on. They have to be in the
+# Other flight modes on the same channel as angle, if you want to change them: where that channel has to be, in µs. Acro is where neither Angle nor Horizon is on. They have to be in the
 # middle of their range in the Modes tab, at least 200 apart, and angle stays at 2000.
 # horizon = 1500
 # acro = 1000
+
+# Limits. Without these lines they are for the bench, as written here. In percent of the full stick.
+# With more throttle or more time the drone can fly, so then a weak link, a pause in telemetry or a wrong flight
+# mode only warns: stopping the motors would drop it. Read docs/safety.md first.
+# max_throttle = 20
+# max_tilt = 40
+# max_yaw = 50
+# max_seconds = 15    # 0 is no limit
+# start_flat = true   # false: it may also start when it doesn't lie flat
 
 # The module. Without a port the program looks for a CP2102 by itself.
 # port = "/dev/ttyUSB0"

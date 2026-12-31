@@ -23,7 +23,7 @@ A program may steer. Only a person has the key.
 
 > [!WARNING]
 > **For the bench, without propellers. It has flown nothing yet.** The motors run for at most 15 seconds, at up to
-> 20 % throttle. Read the [safety rules](docs/safety.md) first.
+> 20 % throttle, until you set your own limits in `config.toml`. Read the [safety rules](docs/safety.md) first.
 
 You plug an ExpressLRS module into USB. Rawstick owns the radio link, checks every rule before a motor may turn, and
 shows you what the drone and the module really say.
@@ -39,8 +39,8 @@ shows you what the drone and the module really say.
 
 <img src="docs/assets/stops.png" width="880" alt="How long until the drone itself said its motors had stopped. Tab closed: 0.22 s after the stop was sent. Radio unplugged: 0.17 s after half a second of silence from the page. The 15 s limit: 0.34 s, cut at 15.000 s. Module unplugged: stopped by the drone's own failsafe, seen but not timed. Real BetaFPV Air65, one try each.">
 
-The page only asks. The program next to the module decides: link at least 70 %, fresh telemetry, a start in Angle mode, throttle
-at zero, the drone lying flat. Any doubt stops the motors, and you have to let go of the button before the next start.
+The page only asks. The program next to the module decides: link at least 70 %, fresh telemetry, the right flight
+mode, throttle at zero, the drone lying flat. On the bench any doubt stops the motors, and you have to let go of the button before the next start.
 [Every rule and its test](docs/safety.md).
 
 ## Get started

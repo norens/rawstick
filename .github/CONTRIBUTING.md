@@ -18,6 +18,6 @@ uv run --no-project --with pytest --with pyserial python -m pytest
 Name commits and pull requests like `fix(bridge): close the port when the module is unplugged`. The types are feat, fix,
 docs, test, refactor, perf, ci and chore. One change per pull request; it is squashed into one commit.
 
-Open an issue before a large change, and before anything that raises the limits or writes to the drone.
+Open an issue before a large change, and before anything that raises the default limits or writes to the drone.
 
 **Propellers off** for every test with motors.
